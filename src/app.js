@@ -681,7 +681,7 @@ function testsCard(fid, fam, d) {
   const rows = mems.map(m => { const cells = TEST_IDS.map(t => latest(m.id, t)).filter(Boolean);
     return `<div style="padding:8px 0;border-top:1px solid var(--line)"><b>${esc(m.alias)}</b> ${cells.length ? cells.map(r => `<span class="chip" style="display:inline-block;margin:3px 3px 0 0;padding:3px 9px;border-radius:99px;font-size:12.5px;background:${LVC[Math.min(4, r.level || 0)]};color:#fff">${esc(MTests.TESTS[r.test].title)} ${r.total}${r.self ? " ✍️" : ""}${r.crisis ? " ⚠️" : ""}</span>`).join("") : '<span class="muted" style="font-size:13px">아직 검사 없음</span>'}</div>`; }).join("");
   return `<div class="card"><div class="spread"><h2>🩺 심리검사</h2><span class="muted">${recs.length}건</span></div>
-    <p class="muted">우울(PHQ-9) · 불안(GAD-7) · 스트레스(PSS-10) · 심리적 고통(K-6) · 웰빙(WHO-5) · 성인 ADHD(ASRS)를 회기 중에 구성원과 함께 하거나, 구성원이 앱에서 스스로 할 수 있어요(✍️). 선별 참고용이에요.</p>
+    <p class="muted">우울(PHQ-9) · 불안(GAD-7) · 스트레스(PSS-10) · 심리적 고통(K-6) · 웰빙(WHO-5) · 성인 ADHD(ASRS)를 회기 중에 구성원과 함께 하거나, 구성원이 앱에서 스스로 하거나(✍️), 📤 문자 · 카톡 · 메일로 검사 링크를 보내 결과를 받을 수 있어요(📥 받은 결과 넣기). 선별 참고용이에요.</p>
     ${rows}
     <div class="row wrap" style="margin-top:10px"><button class="primary" id="tStart" style="margin:0">🩺 검사하기</button><button id="tHist" style="margin:0">🗂️ 전체 기록 · 추이</button></div></div>`;
 }
@@ -690,7 +690,7 @@ function bindTests(fid, fam, d) {
   const b1 = $("#tStart"), b2 = $("#tHist");
   if (b1) b1.onclick = () => MTests.open({ app: "maummd", color: "#2F6B5E", tests: TEST_IDS, who: (fam.members || []).map(m => ({ id: m.id, name: m.alias })), whoLabel: "검사하는 구성원",
     note: "구성원과 함께 화면을 보며 한 문항씩 답하게 해 주세요. 결과는 이 가족의 평가 기록에 저장돼요.", doneMsg: "평가 기록에 저장했어요",
-    onSave: rec => store.set(`families/${fid}/evals/T-${rec.id}`, { kind: "TEST", test: rec.test, memberId: rec.who.id, items: rec.items, total: rec.total, band: rec.band, level: rec.level, sub: rec.sub || null, crisis: rec.crisis, date: rec.date, self: false, by: S.user.uid, createdAt: new Date().toISOString() }),
+    onSave: rec => store.set(`families/${fid}/evals/T-${rec.id}`, { kind: "TEST", test: rec.test, memberId: rec.who.id, items: rec.items, total: rec.total, band: rec.band, level: rec.level, sub: rec.sub || null, crisis: rec.crisis, date: rec.date, self: false, src: rec.src || null, by: S.user.uid, createdAt: new Date().toISOString() }),
     history: hist });
   if (b2) b2.onclick = () => MTests.history(Object.assign({ color: "#2F6B5E" }, hist));
 }
@@ -701,7 +701,7 @@ function bindClientTests() {
   const prof = S.user && S.user.profile; if (!prof || !$("#ctStart")) return;
   const fid = prof.familyId, mid = prof.memberId, fam = famData(fid).info || { members: [] };
   const hist = { title: "지난 검사 결과", load: () => testRecs(fam, famData(fid), mid) };
-  $("#ctStart").onclick = () => MTests.open({ app: "maummd", color: "#2F6B5E", selfUse: true, tests: TEST_IDS, note: "떠오르는 대로 답해 주세요. 결과는 상담자 선생님과 함께 봐요.", doneMsg: "저장했어요 — 상담자 선생님도 볼 수 있어요",
+  $("#ctStart").onclick = () => MTests.open({ app: "maummd", color: "#2F6B5E", selfUse: true, send: false, tests: TEST_IDS, note: "떠오르는 대로 답해 주세요. 결과는 상담자 선생님과 함께 봐요.", doneMsg: "저장했어요 — 상담자 선생님도 볼 수 있어요",
     onSave: async rec => { try { await store.set(`families/${fid}/evals/T-${rec.id}`, { kind: "TEST", test: rec.test, memberId: mid, items: rec.items, total: rec.total, band: rec.band, level: rec.level, sub: rec.sub || null, crisis: rec.crisis, date: rec.date, self: true, by: S.user.uid, createdAt: new Date().toISOString() }); }
       catch (e) { throw new Error("아직 저장할 수 없어요. 결과 화면을 상담자 선생님께 보여 주세요"); } }, history: hist });
   $("#ctHist").onclick = () => MTests.history(Object.assign({ color: "#2F6B5E", selfUse: true }, hist));
