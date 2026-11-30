@@ -86,7 +86,9 @@ function watchFamily(fid) {
   } else {
     const mid = S.user.profile.memberId;
     u.push(store.listen(`families/${fid}/homework`, [["forMember", mid]], v => { d.homework = v; r(); }));
-    u.push(store.listen(`families/${fid}/evals`, [["memberId", mid], ["kind", "FAM"]], v => { d.evals = v; r(); }));
+    let famE = [], selfE = [];
+    u.push(store.listen(`families/${fid}/evals`, [["memberId", mid], ["kind", "FAM"]], v => { famE = v; d.evals = [...famE, ...selfE]; r(); }));
+    u.push(store.listen(`families/${fid}/evals`, [["memberId", mid], ["kind", "TEST"], ["self", true]], v => { selfE = v; d.evals = [...famE, ...selfE]; r(); }, () => {}));
   }
   S.famSubs[fid] = u;
 }
@@ -145,6 +147,8 @@ function alertsFor(fid) {
   // PHQ-9 9번 문항
   d.evals.filter(e => e.kind === "PHQ9" && Array.isArray(e.items) && Number(e.items[8]) > 0)
     .forEach(e => out.push({ lv: "red", t: `${memberName(fam, e.memberId)} PHQ-9 9번 문항 응답 (${(EVAL_POINTS.find(p => p.key === e.point) || {}).name || ""}) — 안전 평가 확인`, href: `#fam/${fid}/eval` }));
+  d.evals.filter(e => e.kind === "TEST" && e.crisis && !e.checked)
+    .forEach(e => out.push({ lv: "red", t: `${memberName(fam, e.memberId)} ${(window.MTests && MTests.TESTS[e.test] || {}).name || "심리검사"} ${e.self ? "(스스로 한 검사) " : ""}— 안전 확인이 필요한 응답 (${fmtShort(e.date)})`, href: `#fam/${fid}/eval` }));
   const waiting = d.homework.filter(h => h.submission && !h.feedback);
   if (waiting.length) out.push({ lv: "amber", t: `피드백 기다리는 과제 ${waiting.length}건`, href: `#fam/${fid}/hw` });
   EVAL_POINTS.forEach(p => {
@@ -269,12 +273,13 @@ function renderFamily(fid, tab) {
     const hw = d.homework.slice().sort((a, b) => b.week - a.week || String(b.assignedAt).localeCompare(String(a.assignedAt)));
     body = `<div class="card"><h2>과제 ${hw.length}건</h2>${hw.length ? hw.map(h => `<a class="item" href="#fam/${fid}/h/${h.id}"><span class="wk">${h.week}</span><div><b>${esc(h.title)}</b><div class="muted">${esc(memberName(fam, h.forMember))} · ${HW_TYPES[h.type] ? HW_TYPES[h.type].name : ""}</div></div><span class="st ${h.feedback ? "done" : h.submission ? "moved" : "planned"}">${h.feedback ? "피드백 완료" : h.submission ? "제출됨" : "미제출"}</span></a>`).join("") : emptyArt("회기 화면에서 과제를 낼 수 있어요.")}</div>`;
   } else if (tab === "eval") {
-    body = evalCharts(fam, d) + evalSummary(fam, d) + `<div class="card"><h2>평가 입력</h2><p class="muted">PHQ-9 · GAD-7은 종이 검사지로 실시한 뒤 문항별 점수를 입력하세요.</p>${EVAL_POINTS.map(p => `<h3>${p.name} <span class="muted">(${p.week}주차 · ${fmtShort((d.sessions.find(x => x.week === p.week) || {}).date || sessionDate(fam, p.week))})</span></h3><div class="row wrap">${(fam.members || []).map(m => `<a class="btn small" href="#fam/${fid}/e/${p.key}/${m.id}">${esc(m.alias)}</a>`).join("")}</div>`).join("")}</div>`;
+    body = testsCard(fid, fam, d) + evalCharts(fam, d) + evalSummary(fam, d) + `<div class="card"><h2>평가 입력</h2><p class="muted">PHQ-9 · GAD-7은 종이 검사지로 실시한 뒤 문항별 점수를 입력하세요.</p>${EVAL_POINTS.map(p => `<h3>${p.name} <span class="muted">(${p.week}주차 · ${fmtShort((d.sessions.find(x => x.week === p.week) || {}).date || sessionDate(fam, p.week))})</span></h3><div class="row wrap">${(fam.members || []).map(m => `<a class="btn small" href="#fam/${fid}/e/${p.key}/${m.id}">${esc(m.alias)}</a>`).join("")}</div>`).join("")}</div>`;
   } else if (tab === "info") {
     body = IMPORT_CARD("impMem", "📥 구성원 불러오기", "명단 파일에서 별칭 · 역할 · 초점을 읽어 구성원을 추가하거나 고쳐요. 실명 대신 별칭을 써 주세요.") + familyInfo(fid, fam, d);
   }
   shell(fam.alias, famTabs(fid, tab) + `<p class="muted center">${esc(programOf(fam.program).name)} · ${meet(fam)} · ${w < 1 ? "시작 전" : w > 52 ? "1년 과정 종료" : `지금 ${w}주차`}</p>` + body, { back: "#families" });
   if (tab === "info") bindFamilyInfo(fid, fam, d);
+  if (tab === "eval") bindTests(fid, fam, d);
   if (tab === "") { bindPastEditor(fid, fam, d); const ib = $("#impSess"); if (ib) ib.onclick = () => importSessions(fid, fam, d); }
   if (tab === "info") { const ib = $("#impMem"); if (ib) ib.onclick = () => importMembers(fid, fam); }
   if (tab === "dash") document.querySelectorAll("[data-doc]").forEach(b => b.onclick = () => makeFamilyDoc(b.dataset.doc, fam, d));
@@ -619,9 +624,11 @@ function renderClientHome() {
     <div class="card"><h2>우리 가족의 1년 여정</h2>${journey(w, ph.map(p => p.short))}<p class="muted center">${w < 1 ? "곧 첫 회기를 시작해요" : w > 52 ? "1년 여정을 모두 마쳤어요" : `지금은 ${esc(phaseOf(w, fam).name)} · ${w}주차`}</p></div>
     <div class="card"><div class="dash">${ring(Math.max(0, Math.min(52, w)) / 52, w < 1 ? "0주" : Math.min(52, w) + "주", "52주 중")}${ring(all ? sub / all : 0, all ? Math.round((sub / all) * 100) + "%" : "-", `과제 ${sub}/${all}`, "#D98C4A")}</div></div>
     ${due.map(p => `<a class="alert blue" href="#selfeval/${p.key}">${p.name} 자체 평가를 작성해 주세요 ›</a>`).join("")}
+    ${clientTestsCard()}
     <div class="card"><h2>해야 할 과제 ${todo.length}</h2>${todo.length ? todo.map(h => `<a class="item" href="#h/${h.id}"><span class="wk">${h.week}</span><div><b>${esc(h.title)}</b><div class="muted">${HW_TYPES[h.type] ? HW_TYPES[h.type].name : ""}</div></div><span class="go">›</span></a>`).join("") : emptyArt("밀린 과제가 없어요.")}</div>
     <div class="card"><h2>제출한 과제</h2>${doneHw.length ? doneHw.map(h => `<a class="item" href="#h/${h.id}"><span class="wk">${h.week}</span><div>${esc(h.title)}</div><span class="st ${h.feedback ? "done" : "moved"}">${h.feedback ? "피드백 도착" : "검토 중"}</span></a>`).join("") : '<p class="muted">아직 없어요.</p>'}</div>
     ${mine.length ? `<div class="card"><h2>나의 가족기능 평가</h2>${radar({ labels: FAM_SHORT, series: mine.length > 1 ? [{ name: "처음", color: "#B7AFA3", values: mine[0].items }, { name: "최근", color: "#2F6B5E", values: mine[mine.length - 1].items }] : [{ name: "나의 응답", color: "#2F6B5E", values: mine[0].items }] })}</div>` : ""}`);
+  bindClientTests();
   mountToday();
 }
 function renderClientSchedule() {
@@ -661,6 +668,43 @@ function renderAccount() {
     <div class="card"><h2>문의</h2><p class="muted">가족상담연구소 마음재활정원 · maumm.org</p></div>`);
   const o = $("#out"); if (o) o.onclick = () => { stopAll(); store.signOut(); };
   const rb = $("#remind"); if (rb) rb.onclick = () => { if (window.MRemind) MRemind.open(); else toast("알림 도구를 불러오지 못했어요"); };
+}
+
+// ---------- 심리검사 (공용 도구 lib/maumm-tests.js): 우울 · 불안 · 스트레스 · ADHD 등 선별검사 ----------
+const TEST_IDS = ["phq9", "gad7", "pss10", "k6", "who5", "asrs6"];
+const LVC = ["#2E9E6B", "#7DB33F", "#E3A21A", "#E2702A", "#C8423A"];
+const testRecs = (fam, d, mid) => d.evals.filter(e => e.kind === "TEST" && (!mid || e.memberId === mid)).map(e => ({ ...e, who: { id: e.memberId, name: memberName(fam, e.memberId) } }));
+function testsCard(fid, fam, d) {
+  if (!window.MTests) return "";
+  const recs = testRecs(fam, d), mems = fam.members || [];
+  const latest = (mid, t) => recs.filter(r => r.memberId === mid && r.test === t).sort((a, b) => String(b.date + b.createdAt).localeCompare(String(a.date + a.createdAt)))[0];
+  const rows = mems.map(m => { const cells = TEST_IDS.map(t => latest(m.id, t)).filter(Boolean);
+    return `<div style="padding:8px 0;border-top:1px solid var(--line)"><b>${esc(m.alias)}</b> ${cells.length ? cells.map(r => `<span class="chip" style="display:inline-block;margin:3px 3px 0 0;padding:3px 9px;border-radius:99px;font-size:12.5px;background:${LVC[Math.min(4, r.level || 0)]};color:#fff">${esc(MTests.TESTS[r.test].title)} ${r.total}${r.self ? " ✍️" : ""}${r.crisis ? " ⚠️" : ""}</span>`).join("") : '<span class="muted" style="font-size:13px">아직 검사 없음</span>'}</div>`; }).join("");
+  return `<div class="card"><div class="spread"><h2>🩺 심리검사</h2><span class="muted">${recs.length}건</span></div>
+    <p class="muted">우울(PHQ-9) · 불안(GAD-7) · 스트레스(PSS-10) · 심리적 고통(K-6) · 웰빙(WHO-5) · 성인 ADHD(ASRS)를 회기 중에 구성원과 함께 하거나, 구성원이 앱에서 스스로 할 수 있어요(✍️). 선별 참고용이에요.</p>
+    ${rows}
+    <div class="row wrap" style="margin-top:10px"><button class="primary" id="tStart" style="margin:0">🩺 검사하기</button><button id="tHist" style="margin:0">🗂️ 전체 기록 · 추이</button></div></div>`;
+}
+function bindTests(fid, fam, d) {
+  const hist = { title: `${fam.alias} 심리검사 기록`, load: () => testRecs(fam, famData(fid)), remove: r => store.del(`families/${fid}/evals/${r.id}`) };
+  const b1 = $("#tStart"), b2 = $("#tHist");
+  if (b1) b1.onclick = () => MTests.open({ app: "maummd", color: "#2F6B5E", tests: TEST_IDS, who: (fam.members || []).map(m => ({ id: m.id, name: m.alias })), whoLabel: "검사하는 구성원",
+    note: "구성원과 함께 화면을 보며 한 문항씩 답하게 해 주세요. 결과는 이 가족의 평가 기록에 저장돼요.", doneMsg: "평가 기록에 저장했어요",
+    onSave: rec => store.set(`families/${fid}/evals/T-${rec.id}`, { kind: "TEST", test: rec.test, memberId: rec.who.id, items: rec.items, total: rec.total, band: rec.band, level: rec.level, sub: rec.sub || null, crisis: rec.crisis, date: rec.date, self: false, by: S.user.uid, createdAt: new Date().toISOString() }),
+    history: hist });
+  if (b2) b2.onclick = () => MTests.history(Object.assign({ color: "#2F6B5E" }, hist));
+}
+function clientTestsCard() {
+  return window.MTests ? `<div class="card"><h2>🩺 마음 검사</h2><p class="muted">우울 · 불안 · 스트레스 · 웰빙 · 성인 ADHD를 5분 안에 살펴봐요. 결과는 상담자 선생님과 함께 봐요. 선별 참고용이며 진단이 아니에요.</p><div class="row wrap"><button class="primary" id="ctStart" style="margin:0">🩺 검사하기</button><button id="ctHist" style="margin:0">🗂️ 지난 결과</button></div></div>` : "";
+}
+function bindClientTests() {
+  const prof = S.user && S.user.profile; if (!prof || !$("#ctStart")) return;
+  const fid = prof.familyId, mid = prof.memberId, fam = famData(fid).info || { members: [] };
+  const hist = { title: "지난 검사 결과", load: () => testRecs(fam, famData(fid), mid) };
+  $("#ctStart").onclick = () => MTests.open({ app: "maummd", color: "#2F6B5E", selfUse: true, tests: TEST_IDS, note: "떠오르는 대로 답해 주세요. 결과는 상담자 선생님과 함께 봐요.", doneMsg: "저장했어요 — 상담자 선생님도 볼 수 있어요",
+    onSave: async rec => { try { await store.set(`families/${fid}/evals/T-${rec.id}`, { kind: "TEST", test: rec.test, memberId: mid, items: rec.items, total: rec.total, band: rec.band, level: rec.level, sub: rec.sub || null, crisis: rec.crisis, date: rec.date, self: true, by: S.user.uid, createdAt: new Date().toISOString() }); }
+      catch (e) { throw new Error("아직 저장할 수 없어요. 결과 화면을 상담자 선생님께 보여 주세요"); } }, history: hist });
+  $("#ctHist").onclick = () => MTests.history(Object.assign({ color: "#2F6B5E", selfUse: true }, hist));
 }
 
 // ---------- 첫 화면 '오늘' 카드: 날씨 + 달력 (공용 도구 lib/maumm-today.js) ----------

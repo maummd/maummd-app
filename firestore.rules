@@ -66,12 +66,14 @@ service cloud.firestore {
       }
 
       // 평가: PHQ-9 · GAD-7은 상담자만, 가족기능 자체 평가(FAM)는 본인이 한 번 제출하고 본인 것만 봅니다.
+      // 심리검사(TEST): 상담자가 실시한 것은 상담자만, 구성원이 스스로 한 것(self == true)은 본인과 상담자가 봅니다.
       match /evals/{eid} {
         allow read: if isCounselor()
-          || (inFamily(fid) && resource.data.kind == 'FAM' && resource.data.memberId == profile().memberId);
+          || (inFamily(fid) && resource.data.memberId == profile().memberId
+              && (resource.data.kind == 'FAM' || (resource.data.kind == 'TEST' && resource.data.self == true)));
         allow create: if isCounselor()
           || (inFamily(fid)
-              && request.resource.data.kind == 'FAM'
+              && (request.resource.data.kind == 'FAM' || (request.resource.data.kind == 'TEST' && request.resource.data.self == true))
               && request.resource.data.memberId == profile().memberId
               && request.resource.data.by == request.auth.uid);
         allow update, delete: if isCounselor();
