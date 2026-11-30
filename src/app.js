@@ -342,8 +342,8 @@ function completion(fam, d) {
 }
 function familyInfo(fid, fam, d) {
   const c = completion(fam, d);
-  return `<div class="card"><h2>가족 정보</h2><div class="item"><div>관리 번호</div><b class="code">${esc(fam.code || "-")}</b></div><div class="item"><div>프로그램</div><b>${esc(programOf(fam.program).name)}</b></div><div class="item"><div>회기 일정</div><b>${meet(fam)}</b></div></div>${scheduleEditor(fam, d)}${memberEditor(fam)}<div class="card"><h2>구성원과 초대 코드</h2><p class="muted">구성원마다 코드를 전달하면, 그 사람만 자기 과제와 일정을 볼 수 있어요.</p>
-    ${(fam.members || []).map(m => { const inv = d.invites.find(i => i.memberId === m.id && i.active); return `<div class="item"><div><b>${esc(m.alias)}</b> ${m.role ? `<span class="pill gray">${esc(m.role)}</span> ` : ""}<span class="pill">${esc(m.focus)}</span><div class="muted">초대 코드: <b class="code">${inv ? esc(inv.id) : "없음"}</b></div></div>${inv ? `<div class="row" style="gap:6px"><button data-copy="${esc(inv.id)}">복사</button><button class="primary" style="margin-top:0" data-sendinv="${esc(inv.id)}" data-who="${esc(m.alias)}">📤 보내기</button></div>` : `<button data-newinv="${esc(m.id)}">발급</button>`}</div>`; }).join("")}</div>
+  return `<div class="card"><h2>가족 정보</h2><div class="item"><div>관리 번호</div><b class="code">${esc(fam.code || "-")}</b></div><div class="item"><div>프로그램</div><b>${esc(programOf(fam.program).name)}</b></div><div class="item"><div>회기 일정</div><b>${meet(fam)}</b></div></div>${scheduleEditor(fam, d)}${memberEditor(fam, fid)}<div class="card"><h2>구성원과 초대 코드</h2><p class="muted">구성원마다 코드를 전달하면, 그 사람만 자기 과제와 일정을 볼 수 있어요.</p>
+    ${(fam.members || []).map(m => { const inv = d.invites.find(i => i.memberId === m.id && i.active); return `<div class="item"><div><b>${esc(m.alias)}</b> ${m.role ? `<span class="pill gray">${esc(m.role)}</span> ` : ""}<span class="pill">${esc(m.focus)}</span><div class="muted">초대 코드: <b class="code">${inv ? esc(inv.id) : "없음"}</b></div>${contactLinks(contactsOf(fid)[m.id])}</div>${inv ? `<div class="row" style="gap:6px"><button data-copy="${esc(inv.id)}">복사</button><button class="primary" style="margin-top:0" data-sendinv="${esc(inv.id)}" data-who="${esc(m.alias)}" data-mid="${esc(m.id)}">📤 보내기</button></div>` : `<button data-newinv="${esc(m.id)}">발급</button>`}</div>`; }).join("")}</div>
     <div class="card"><h2>수료 조건</h2><p class="muted">16주 이상 진행 + 구성원별 매월 과제 1회 이상 제출 (계약서 제3조 5항)</p>
       <div class="item"><div>완료한 회기</div><b>${c.done} / 16주 ${c.done >= 16 ? "✓" : ""}</b></div>
       ${c.per.map(p => `<div class="item"><div>${esc(p.mem.alias)} 과제 제출한 달</div><b>${p.met} / ${p.total}개월 ${p.met >= p.total && p.total ? "✓" : ""}</b></div>`).join("")}
@@ -355,7 +355,7 @@ function bindFamilyInfo(fid, fam, d) {
   document.querySelectorAll("[data-sendinv]").forEach(b => b.onclick = async () => {
     let MR; try { MR = await loadReader(); } catch (e) { return toast(e.message); }
     const url = /^https?:/.test(location.href) && !/localhost|app\.test/.test(location.host) ? location.origin + location.pathname : "https://maummd.github.io/maummd/";
-    MR.send({ title: `${b.dataset.who}님께 초대 코드 보내기`, subject: "마음엠디 가족 프로그램 초대", text: `[마음엠디] ${b.dataset.who}님, 가족 프로그램에 초대합니다.\n1) 아래 주소를 열고 ‘가족’으로 들어가요\n2) 초대 코드 ${b.dataset.sendinv} 를 입력해 주세요`, link: url });
+    MR.send({ title: `${b.dataset.who}님께 초대 코드 보내기`, subject: "마음엠디 가족 프로그램 초대", text: `[마음엠디] ${b.dataset.who}님, 가족 프로그램에 초대합니다.\n1) 아래 주소를 열고 ‘가족’으로 들어가요\n2) 초대 코드 ${b.dataset.sendinv} 를 입력해 주세요`, link: url, num: (contactsOf(fid)[b.dataset.mid] || {}).phone || "", email: (contactsOf(fid)[b.dataset.mid] || {}).email || "" });
   });
   document.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast("초대 코드를 복사했어요"); } catch (e) { toast("코드를 길게 눌러 복사해 주세요"); } });
   document.querySelectorAll("[data-newinv]").forEach(b => b.onclick = () => act(() => store.put("invites/" + rid(), { familyId: fid, memberId: b.dataset.newinv, active: true, createdAt: new Date().toISOString() }), "초대 코드를 발급했어요"));
@@ -423,22 +423,34 @@ function bindScheduleEditor(fid, fam, d) {
   };
 }
 
+// 구성원 연락처: 가족 구성원은 볼 수 없고 상담자만 보는 notes/contacts 문서에 저장해요
+const contactsOf = fid => ((famData(fid).notes || {}).contacts || {}).m || {};
+const digits = v => String(v || "").replace(/[^\d+]/g, "");
+function contactLinks(c) {
+  if (!c || !(c.phone || c.email)) return "";
+  return `<div class="ctl">${c.phone ? `<a href="tel:${digits(c.phone)}">📞 ${esc(c.phone)}</a><a href="sms:${digits(c.phone)}">💬 문자</a>` : ""}${c.email ? `<a href="mailto:${esc(c.email)}">📧 ${esc(c.email)}</a>` : ""}</div>`;
+}
 // 구성원 수정 · 추가
-function memberEditor(fam) {
+function memberEditor(fam, fid) {
+  const ct = fid ? contactsOf(fid) : {};
   return `<div class="card"><h2>구성원 수정</h2><p class="muted">별칭 · 역할 · 초점을 바꾸거나 구성원을 추가할 수 있어요. 새 구성원은 초대 코드가 바로 발급돼요.</p>
     ${(fam.members || []).map((m, i) => `<div class="mem2" data-mi="${i}"><div class="row"><span class="avatar" style="background:${SERIES[i % SERIES.length]}">${esc(m.alias.slice(0, 1))}</span><input data-mf="alias" maxlength="12" value="${esc(m.alias)}"><button class="dice" data-mdice="${i}">🎲</button><button type="button" data-mdel="${i}" title="구성원 지우기" style="margin:0;padding:6px 9px;background:#FFF4F2;border-color:#F2C9C3">🗑️</button></div>
-      <div class="row"><select data-mf="role">${ROLES.map(o => `<option${o === m.role ? " selected" : ""}>${o}</option>`).join("")}</select><select data-mf="focus">${FOCUSES.map(o => `<option${o === m.focus ? " selected" : ""}>${o}</option>`).join("")}</select></div></div>`).join("")}
+      <div class="row"><select data-mf="role">${ROLES.map(o => `<option${o === m.role ? " selected" : ""}>${o}</option>`).join("")}</select><select data-mf="focus">${FOCUSES.map(o => `<option${o === m.focus ? " selected" : ""}>${o}</option>`).join("")}</select></div>
+      <div class="row"><input data-mf="phone" type="tel" inputmode="tel" placeholder="📞 휴대폰" value="${esc((ct[m.id] || {}).phone || "")}"><input data-mf="email" type="email" inputmode="email" placeholder="📧 이메일" value="${esc((ct[m.id] || {}).email || "")}"></div></div>`).join("")}
+    <p class="muted" style="font-size:12.5px">🔒 연락처는 상담자만 볼 수 있어요. 가족 구성원 화면에는 나오지 않아요.</p>
     <div class="row wrap"><button id="mAdd"${(fam.members || []).length >= 8 ? " disabled" : ""}>+ 구성원 추가</button><button class="primary" id="mSave" style="margin-top:0">구성원 저장</button></div></div>`;
 }
 function bindMemberEditor(fid, fam) {
-  const read = () => Array.from(document.querySelectorAll("[data-mi]")).map(row => { const m = (fam.members || [])[Number(row.dataset.mi)]; const g = k => row.querySelector(`[data-mf="${k}"]`).value.trim(); return { ...m, alias: g("alias"), role: g("role"), focus: g("focus") }; });
+  const read = () => Array.from(document.querySelectorAll("[data-mi]")).map(row => { const m = (fam.members || [])[Number(row.dataset.mi)]; const g = k => row.querySelector(`[data-mf="${k}"]`).value.trim(); return { ...m, alias: g("alias"), role: g("role"), focus: g("focus"), _phone: g("phone"), _email: g("email") }; });
+  const strip = ms => ms.map(({ _phone, _email, ...m }) => m);
+  const ctOps = ms => { const m = {}; ms.forEach(x => { if (x._phone || x._email) m[x.id] = { phone: x._phone || "", email: x._email || "" }; }); return [`families/${fid}/notes/contacts`, { kind: "contacts", m, updatedAt: new Date().toISOString() }]; };
   document.querySelectorAll("[data-mdice]").forEach(b => b.onclick = () => { const row = b.closest("[data-mi]"), inp = row.querySelector('[data-mf="alias"]'); inp.value = randomAlias("member", read().map(m => m.alias)); row.querySelector(".avatar").textContent = inp.value.slice(0, 1); });
   const save = (extra = []) => {
-    const members = read().concat(extra);
+    const all = read().concat(extra), members = strip(all);
     if (members.some(m => !m.alias)) return toast("별칭을 비워 둘 수 없어요");
     if (new Set(members.map(m => m.alias)).size !== members.length) return toast("구성원 별칭이 겹쳐요");
     const info = { ...fam, members }; delete info.id;
-    const ops = [["families/" + fid, info]];
+    const ops = [["families/" + fid, info], ctOps(all)];
     extra.forEach(m => ops.push(["invites/" + rid(), { familyId: fid, memberId: m.id, active: true, createdAt: new Date().toISOString() }]));
     return act(() => store.batch(ops), extra.length ? "구성원을 추가하고 초대 코드를 발급했어요" : "구성원을 저장했어요");
   };
@@ -448,8 +460,8 @@ function bindMemberEditor(fid, fam) {
     if (document.querySelectorAll("[data-mi]").length <= 1) return toast("구성원이 한 명은 있어야 해요");
     if (!await confirmDel(`‘${m.alias}’ 구성원을 지울까요?`, "이 구성원의 초대 코드도 함께 막혀요. 지난 과제 · 평가 기록은 남아요.")) return;
     row.remove();
-    const info = { ...fam, members: read() }; delete info.id;
-    const ops = [["families/" + fid, info]];
+    const left = read(), info = { ...fam, members: strip(left) }; delete info.id;
+    const ops = [["families/" + fid, info], ctOps(left)];
     (famData(fid).invites || []).filter(i => i.memberId === m.id && i.active).forEach(i => { const x = { ...i, active: false }; delete x.id; ops.push(["invites/" + i.id, x]); });
     act(() => store.batch(ops), "구성원을 지웠어요");
   });
@@ -688,7 +700,7 @@ function testsCard(fid, fam, d) {
 function bindTests(fid, fam, d) {
   const hist = { title: `${fam.alias} 심리검사 기록`, load: () => testRecs(fam, famData(fid)), remove: r => store.del(`families/${fid}/evals/${r.id}`) };
   const b1 = $("#tStart"), b2 = $("#tHist");
-  if (b1) b1.onclick = () => MTests.open({ app: "maummd", color: "#2F6B5E", tests: TEST_IDS, who: (fam.members || []).map(m => ({ id: m.id, name: m.alias })), whoLabel: "검사하는 구성원",
+  if (b1) b1.onclick = () => MTests.open({ app: "maummd", color: "#2F6B5E", tests: TEST_IDS, who: (fam.members || []).map(m => ({ id: m.id, name: m.alias, ...(contactsOf(fid)[m.id] || {}) })), whoLabel: "검사하는 구성원",
     note: "구성원과 함께 화면을 보며 한 문항씩 답하게 해 주세요. 결과는 이 가족의 평가 기록에 저장돼요.", doneMsg: "평가 기록에 저장했어요",
     onSave: rec => store.set(`families/${fid}/evals/T-${rec.id}`, { kind: "TEST", test: rec.test, memberId: rec.who.id, items: rec.items, total: rec.total, band: rec.band, level: rec.level, sub: rec.sub || null, crisis: rec.crisis, date: rec.date, self: false, src: rec.src || null, by: S.user.uid, createdAt: new Date().toISOString() }),
     history: hist });
