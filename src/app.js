@@ -68,6 +68,7 @@ async function act(fn, ok) {
 
 // ---------- 상태 ----------
 const store = FIREBASE_CONFIG ? firebaseStore(FIREBASE_CONFIG, COUNSELOR_EMAILS) : localStore();
+if (store.mode === "demo") window.__mmd = { store, famData: fid => famData(fid) }; // 체험 모드 점검용
 const S = { user: null, families: [], fam: {}, subs: [], famSubs: {}, route: "" };
 function clearSubs() { S.subs.forEach(u => u && u()); S.subs = []; }
 function famData(fid) { return S.fam[fid] || (S.fam[fid] = { info: null, sessions: [], homework: [], evals: [], notes: {}, invites: [] }); }
@@ -308,6 +309,32 @@ function renderNewFamily() {
 function famTabs(fid, tab) {
   return `<div class="tabs">${[["", "회기"], ["dash", "현황"], ["hw", "과제"], ["eval", "평가"], ["info", "정보"]].map(([k, n]) => `<a href="#fam/${fid}${k ? "/" + k : ""}" class="${tab === k ? "on" : ""}">${n}</a>`).join("")}</div>`;
 }
+// 지운 회기: 휴지통에서 되살리기 + 빠진 회기를 프로그램 계획대로 다시 만들기
+function missingWeeks(fam, d) { const prog = programOf(fam.program), have = new Set(d.sessions.map(x => +x.week)), tr = new Set((((d.notes || {}).trash || {}).items || []).map(x => +x.w)); return prog.weeks.map((_, i) => i + 1).filter(n => !have.has(n) && !tr.has(n)); }
+function trashCard(fid, fam, d) {
+  const tr = (((d.notes || {}).trash || {}).items || []).slice().sort((a, b) => a.w - b.w), miss = missingWeeks(fam, d);
+  if (!tr.length && !miss.length) return "";
+  return `<div class="card" style="border:2px dashed #C9B89A"><h2>🗑️ 지운 회기 · 빠진 회기</h2>
+    ${tr.map(x => `<div class="row" style="justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #eee"><div><b>${x.w}주차</b> ${esc((x.session || {}).topic || "")}<div class="muted" style="font-size:12.5px">${fmt((x.session || {}).date || "")} · ${x.note ? "상담 기록 있음" : "상담 기록 없음"} · ${esc(String(x.at || "").slice(0, 10))} 지움</div></div><button class="small primary" data-restore="${x.w}">되살리기</button></div>`).join("")}
+    ${miss.length ? `<p class="muted" style="margin-top:8px">휴지통 기능 전에 지운 회기는 상담 기록(SOAP)을 되살릴 수 없지만, <b>회기 일정 · 주제 · 목표</b>는 프로그램 계획대로 다시 만들 수 있어요. 그 주차 과제는 그대로 남아 있어요.</p>
+      <div class="row wrap">${miss.map(n => `<button class="small" data-rebuild="${n}">${n}주차 다시 만들기</button>`).join("")}</div>` : ""}</div>`;
+}
+function bindTrash(fid, fam, d) {
+  document.querySelectorAll("[data-restore]").forEach(b => b.onclick = async () => {
+    const w = +b.dataset.restore, tr = ((d.notes || {}).trash || {}).items || [], x = tr.find(y => +y.w === w); if (!x) return;
+    if (d.sessions.some(y => +y.week === w)) return toast(`${w}주차 회기가 이미 있어요`);
+    const ops = [[`families/${fid}/sessions/${w}`, x.session]]; if (x.note) ops.push([`families/${fid}/notes/${w}`, x.note]);
+    ops.push([`families/${fid}/notes/trash`, { kind: "trash", items: tr.filter(y => +y.w !== w) }]);
+    if (await act(() => store.batch(ops), `${w}주차 회기를 되살렸어요`)) render();
+  });
+  document.querySelectorAll("[data-rebuild]").forEach(b => b.onclick = async () => {
+    const n = +b.dataset.rebuild, prog = programOf(fam.program), row = prog.weeks[n - 1]; if (!row) return;
+    const [topic, goal, hwTitle, hwType] = row, hw = d.homework.some(h => +h.week === n);
+    const ss = d.sessions.slice().sort((x, y) => x.week - y.week), pv = ss.filter(x => x.week < n).pop(), nx = ss.find(x => x.week > n);
+    const date = pv && nx ? addDays(pv.date, Math.round((days(nx.date) - days(pv.date)) * (n - pv.week) / (nx.week - pv.week))) : pv ? addDays(pv.date, 7 * (n - pv.week)) : nx ? addDays(nx.date, -7 * (nx.week - n)) : addDays(fam.startDate || todayIso(), 7 * (n - 1)), past = date < todayIso();
+    if (await act(() => store.set(`families/${fid}/sessions/${n}`, { week: n, date, topic, goal, hwTitle, hwType, status: past && hw ? "done" : "planned", attendance: [] }), `${n}주차 회기를 다시 만들었어요${past ? " — 상태 · 출석을 확인해 주세요" : ""}`)) location.hash = `#fam/${fid}/s/${n}`;
+  });
+}
 function renderFamily(fid, tab) {
   watchFamily(fid);
   const d = famData(fid), fam = d.info;
@@ -315,7 +342,7 @@ function renderFamily(fid, tab) {
   const w = weekOf(fam);
   let body = "";
   if (tab === "") {
-    body = `<div class="card">${phaseStrip(w, fam.phases)}</div>` + IMPORT_CARD("impSess", "📥 회기 기록 불러오기", "예전 회기 기록표(엑셀 · 워드 · PDF · 한글 · 사진)를 올리면 회기 · 날짜를 보고 상태 · 주제 · SOAP 기록을 채워요.") + pastEditor(fam, d) + phasesFor(fam).map(p => `<div class="card"><div class="row">${phaseIcon(p.n, 38)}<h3 style="color:${p.color};margin:0">${esc(p.name)}</h3></div>${d.sessions.filter(s => s.week >= p.weeks[0] && s.week <= p.weeks[1]).map(s => `<a class="item ${s.week === w ? "now" : ""}" href="#fam/${fid}/s/${s.week}"><span class="wk">${s.week}</span><div><b>${esc(s.topic)}</b><div class="muted">${fmtShort(s.date)} (${wd(s.date)})${d.notes[String(s.week)] ? " · 기록 있음" : ""}</div></div><span class="st ${s.status}">${({ planned: "예정", done: "완료", absent: "불참", moved: "변경" })[s.status] || ""}</span></a>`).join("")}</div>`).join("");
+    body = trashCard(fid, fam, d) + `<div class="card">${phaseStrip(w, fam.phases)}</div>` + IMPORT_CARD("impSess", "📥 회기 기록 불러오기", "예전 회기 기록표(엑셀 · 워드 · PDF · 한글 · 사진)를 올리면 회기 · 날짜를 보고 상태 · 주제 · SOAP 기록을 채워요.") + pastEditor(fam, d) + phasesFor(fam).map(p => `<div class="card"><div class="row">${phaseIcon(p.n, 38)}<h3 style="color:${p.color};margin:0">${esc(p.name)}</h3></div>${d.sessions.filter(s => s.week >= p.weeks[0] && s.week <= p.weeks[1]).map(s => `<a class="item ${s.week === w ? "now" : ""}" href="#fam/${fid}/s/${s.week}"><span class="wk">${s.week}</span><div><b>${esc(s.topic)}</b><div class="muted">${fmtShort(s.date)} (${wd(s.date)})${d.notes[String(s.week)] ? " · 기록 있음" : ""}</div></div><span class="st ${s.status}">${({ planned: "예정", done: "완료", absent: "불참", moved: "변경" })[s.status] || ""}</span></a>`).join("")}</div>`).join("");
   } else if (tab === "dash") {
     body = familyDash(fam, d);
   } else if (tab === "hw") {
@@ -329,7 +356,7 @@ function renderFamily(fid, tab) {
   shell(fam.alias, famTabs(fid, tab) + `<p class="muted center">${esc(programOf(fam.program).name)} · ${meet(fam)} · ${w < 1 ? "시작 전" : w > 52 ? "1년 과정 종료" : `지금 ${w}주차`}</p>` + body, { back: "#families" });
   if (tab === "info") bindFamilyInfo(fid, fam, d);
   if (tab === "eval") bindTests(fid, fam, d);
-  if (tab === "") { bindPastEditor(fid, fam, d); const ib = $("#impSess"); if (ib) ib.onclick = () => importSessions(fid, fam, d); }
+  if (tab === "") { bindTrash(fid, fam, d); bindPastEditor(fid, fam, d); const ib = $("#impSess"); if (ib) ib.onclick = () => importSessions(fid, fam, d); }
   if (tab === "info") { const ib = $("#impMem"); if (ib) ib.onclick = () => importMembers(fid, fam); }
   if (tab === "dash") document.querySelectorAll("[data-doc]").forEach(b => b.onclick = () => makeFamilyDoc(b.dataset.doc, fam, d));
 }
@@ -550,8 +577,12 @@ function renderSession(fid, w) {
       <button class="primary" id="giveHw">과제 보내기</button>
       ${d.homework.filter(h => h.week === w).map(h => `<a class="item" href="#fam/${fid}/h/${h.id}"><div>${esc(memberName(fam, h.forMember))} · ${esc(h.title)}</div><span class="st ${h.feedback ? "done" : h.submission ? "moved" : "planned"}">${h.feedback ? "피드백 완료" : h.submission ? "제출됨" : "미제출"}</span></a>`).join("")}</div>${DEL_BTN("delS", "이 회기 지우기 (일정 · 상담 기록)")}`, { back: `#fam/${fid}` });
   $("#delS").onclick = async () => {
-    if (!await confirmDel(`${w}주차 회기를 지울까요?`, "회기 일정과 이 회기 상담 기록(SOAP)이 지워져요. 과제는 남아요. 되돌릴 수 없어요.")) return;
-    await act(async () => { await store.del(`families/${fid}/notes/${w}`); await store.del(`families/${fid}/sessions/${s.id || w}`); }, `${w}주차 회기를 지웠어요`);
+    if (!await confirmDel(`${w}주차 회기를 지울까요?`, "회기 일정과 이 회기 상담 기록(SOAP)이 휴지통으로 가요. 회기 탭 아래 ‘🗑️ 지운 회기’에서 되살릴 수 있어요. 과제는 남아요.")) return;
+    await act(async () => {
+      const tr = ((d.notes || {}).trash || {}).items || [], ss = { ...s }; delete ss.id;
+      await store.set(`families/${fid}/notes/trash`, { kind: "trash", items: [...tr.filter(x => x.w !== w), { w, session: ss, note: (d.notes || {})[w] || null, at: new Date().toISOString() }].slice(-30) });
+      await store.del(`families/${fid}/notes/${w}`); await store.del(`families/${fid}/sessions/${s.id || w}`);
+    }, `${w}주차 회기를 휴지통으로 옮겼어요`);
     location.hash = `#fam/${fid}`;
   };
   $("#saveS").onclick = () => {
@@ -750,7 +781,8 @@ function bindTests(fid, fam, d) {
   const hist = { title: `${fam.alias} 심리검사 기록`, load: () => testRecs(fam, famData(fid)), remove: r => store.del(`families/${fid}/evals/${r.id}`) };
   const b1 = $("#tStart"), b2 = $("#tHist");
   if (b1) b1.onclick = () => MTests.open({ app: "maummd", color: "#2F6B5E", tests: TEST_IDS, who: (fam.members || []).map(m => ({ id: m.id, name: m.alias, ...(contactsOf(fid)[m.id] || {}) })), whoLabel: "검사하는 구성원",
-    note: "구성원과 함께 화면을 보며 한 문항씩 답하게 해 주세요. 결과는 이 가족의 평가 기록에 저장돼요.", doneMsg: "평가 기록에 저장했어요",
+    note: "구성원과 함께 화면을 보며 한 문항씩 답하게 하거나, 📤 링크를 보내면 구성원이 자기 휴대폰에서 검사하고 결과가 서버의 평가 기록에 바로 저장돼요.", doneMsg: "평가 기록에 저장했어요",
+    serverLink: async (tests, w) => { const k = rid(20); await store.set(`testLinks/${k}`, { fid, mid: w.id, alias: w.name, tests, by: S.user.uid, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 30 * 864e5) }); return { s: "mmd", k }; },
     onSave: rec => store.set(`families/${fid}/evals/T-${rec.id}`, { kind: "TEST", test: rec.test, memberId: rec.who.id, items: rec.items, total: rec.total, band: rec.band, level: rec.level, sub: rec.sub || null, crisis: rec.crisis, date: rec.date, self: false, src: rec.src || null, by: S.user.uid, createdAt: new Date().toISOString() }),
     history: hist });
   if (b2) b2.onclick = () => MTests.history(Object.assign({ color: "#2F6B5E" }, hist));
@@ -854,10 +886,31 @@ store.onAuth(u => {
   remindInit();
   if (u && u.role === "counselor") {
     S.subs.push(store.listen("families", null, v => { S.families = v; renderSafe(); }, () => toast("가족 목록을 불러오지 못했어요")));
+    S.subs.push(store.listen("testResults", null, v => inbox(v), () => { /* 규칙 게시 전에는 조용히 넘어가요 */ }));
   }
   render();
 });
 
+
+// ---------- 링크 검사 결과 받기: testResults → 가족 평가 기록 ----------
+const inboxBusy = new Set();
+async function inbox(list) {
+  for (const r of list) {
+    if (inboxBusy.has(r.id)) continue; inboxBusy.add(r.id);
+    try {
+      const L = r.k ? await store.get(`testLinks/${r.k}`) : null;
+      if (!L || !window.MTests) { if (!L) await store.del(`testResults/${r.id}`); continue; }
+      const fam = (S.families || []).find(f => f.id === L.fid), alias = L.alias || "구성원";
+      const ops = []; let crisis = false;
+      (r.recs || []).forEach((x, i) => { const T = MTests.TESTS[x.test]; if (!T || !Array.isArray(x.items) || x.items.length !== T.items.length) return;
+        const sc = MTests.score(x.test, x.items); crisis = crisis || !!sc.crisis;
+        ops.push([`families/${L.fid}/evals/T-L${r.id}-${i}`, { kind: "TEST", test: x.test, memberId: L.mid, items: x.items, total: sc.total, band: sc.band, level: sc.level, sub: sc.sub || null, crisis: !!sc.crisis, date: x.date || todayIso(), self: true, src: "link", by: L.by || null, createdAt: new Date().toISOString() }]); });
+      if (ops.length) await store.batch(ops);
+      await store.del(`testResults/${r.id}`);
+      if (ops.length) toast(`📥 ${fam ? fam.alias + " · " : ""}${alias} 검사 결과 ${ops.length}개가 저장됐어요${crisis ? " — ⚠️ 안전 확인 필요" : ""}`);
+    } catch (e) { console.error(e); inboxBusy.delete(r.id); }
+  }
+}
 
 // ---------- 문서 만들기 (PDF · 인쇄 · 공유) ----------
 // 앱(안드로이드)에서는 NativeDoc.printHtml → 인쇄 화면에서 'PDF로 저장', 브라우저에서는 .html 파일로 저장합니다.
