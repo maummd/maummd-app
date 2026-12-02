@@ -131,47 +131,76 @@ const AUTH_MSG = {
 };
 const authMsg = e => AUTH_MSG[e && e.code] || ((e && e.code) ? `가입 · 로그인하지 못했어요 (${e.code})` : "가입 · 로그인하지 못했어요. 다시 시도해 주세요.");
 const inApp = () => /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|SamsungBrowser\/[\d.]+ .*CrossApp|; wv\)/i.test(navigator.userAgent) && !window.NativeDoc;
-let authMode = "login";
+let authMode = "login", authRole = null; // authRole: "counsel" | "family"
+const ALIAS_KEY = "mmd-alias";
+const isCounselorEmail = e => COUNSELOR_EMAILS.map(x => x.toLowerCase()).includes(String(e || "").trim().toLowerCase());
 function renderAuth() {
-  const inv = savedInvite(), su = authMode === "signup";
-  shell(su ? "처음 가입하기" : "로그인", `<div class="heroart">${gardenHero(su ? 100 : 140)}</div>
-    ${inv ? `<div class="card" style="border:2px solid #2F6B5E;background:#EEF6F2"><b>✉️ 초대 코드 ${esc(inv)}</b><p class="muted" style="margin:4px 0 0">${su ? "가입하면 이 코드가 자동으로 들어가요." : "처음이시면 아래 <b>처음이에요 (가입)</b>을 눌러 주세요."}</p></div>` : ""}
+  const inv = savedInvite();
+  if (!authRole && inv) { authRole = "family"; authMode = "signup"; }
+  if (!authRole) {
+    shell("마음엠디", `<div class="heroart">${gardenHero(140)}</div>
+      <p class="center" style="margin:6px 0 14px"><b>가족이 함께 자라는 1년의 정원</b><br><span class="muted">어떤 분으로 들어오시나요?</span></p>
+      <button class="rolecard" id="rcFam"><span class="ri">👨‍👩‍👧</span><span><b>내담자 · 가족</b><small>상담 선생님께 받은 <b>초대 코드</b>로 가입하고, 내 과제 · 일정 · 검사를 봐요.</small></span><span class="ra">›</span></button>
+      <button class="rolecard co" id="rcCo"><span class="ri">🧑‍⚕️</span><span><b>상담자 선생님</b><small>가족 등록 · 회기 · 상담 기록 · 평가를 관리해요. 등록된 상담자 이메일만 쓸 수 있어요.</small></span><span class="ra">›</span></button>`);
+    $("#rcFam").onclick = () => { authRole = "family"; authMode = "signup"; renderAuth(); };
+    $("#rcCo").onclick = () => { authRole = "counsel"; authMode = "login"; renderAuth(); };
+    return;
+  }
+  const fam = authRole === "family", su = authMode === "signup";
+  const title = fam ? (su ? "내담자 · 가족 가입" : "내담자 · 가족 로그인") : (su ? "상담자 가입" : "상담자 로그인");
+  shell(title, `<div class="rolebar ${fam ? "" : "co"}"><span>${fam ? "👨‍👩‍👧 내담자 · 가족" : "🧑‍⚕️ 상담자 선생님"}</span><button class="link" id="rcBack">다른 분으로 들어가기</button></div>
     ${inApp() ? `<div class="card" style="background:#FFF6E5;border:1px solid #F0D29B"><b>📱 앱 안의 화면에서 열렸어요</b><p class="muted" style="margin:4px 0 0">가입이 안 되면 오른쪽 위 ⋮ 메뉴 → <b>다른 브라우저로 열기</b>(크롬 · 삼성 인터넷)를 눌러 주세요.</p></div>` : ""}
     <div class="card">
-    <p><b>${su ? "이메일과 비밀번호를 정해 주세요" : "가족이 함께 자라는 1년의 정원"}</b></p><p class="muted">${su ? "앞으로 이 이메일과 비밀번호로 로그인해요." : "상담자와 가족 구성원 모두 이메일로 로그인해요."}</p>
+    ${fam && su ? `<p><b>1. 초대 코드와 별칭</b></p>
+      <label>초대 코드 (8자리)<input id="code" maxlength="8" style="text-transform:uppercase;letter-spacing:.12em" placeholder="예: 7KQ2M8XA" value="${esc(inv)}"></label>
+      <label>앱에서 쓸 이름 (별칭)<input id="alias" maxlength="12" placeholder="예: 엄마, 큰딸" value="${esc((() => { try { return localStorage.getItem(ALIAS_KEY) || ""; } catch (e) { return ""; } })())}"></label>
+      <p><b>2. 로그인에 쓸 이메일 · 비밀번호</b></p>` : `<p class="muted">${fam ? "가입할 때 정한 이메일과 비밀번호로 로그인해요." : su ? "상담자로 등록된 이메일로만 가입할 수 있어요. 가입 뒤 인증 메일의 링크를 눌러 주세요." : "상담자로 등록된 이메일로 로그인해요."}</p>`}
     <label>이메일<input id="em" type="email" inputmode="email" autocomplete="username" placeholder="예: name@naver.com"></label>
     <label>비밀번호${su ? " (8자 이상)" : ""}<input id="pw" type="password" autocomplete="${su ? "new-password" : "current-password"}" minlength="8"></label>
     ${su ? `<label>비밀번호 한 번 더<input id="pw2" type="password" autocomplete="new-password" minlength="8"></label>` : ""}
     <p id="authErr" role="alert" style="display:none;color:#B04A3A;background:#FBEDEA;border-radius:10px;padding:8px 10px;font-size:14px;margin:8px 0"></p>
-    ${su ? `<button class="primary" id="signupGo" style="width:100%;padding:14px;font-size:16px">가입하기</button>
+    ${su ? `<button class="primary" id="signupGo" style="width:100%;padding:14px;font-size:16px">${fam ? "가입하고 가족과 연결하기" : "상담자 가입하기"}</button>
       <button class="link" id="toLogin" style="margin-top:10px">이미 가입했어요 → 로그인</button>`
     : `<button class="primary" id="login" style="width:100%;padding:14px;font-size:16px">로그인</button>
-      <button id="toSignup" style="width:100%;padding:13px;font-size:15px;margin-top:8px">처음이에요 (가입)</button>
+      <button id="toSignup" style="width:100%;padding:13px;font-size:15px;margin-top:8px">${fam ? "처음이에요 (초대 코드로 가입)" : "처음이에요 (상담자 가입)"}</button>
       <button class="link" id="forgot">비밀번호를 잊었어요</button>`}</div>`);
   const em = () => $("#em").value.trim(), pw = () => $("#pw").value;
   const err = m => { const e = $("#authErr"); if (!e) return; e.textContent = m || ""; e.style.display = m ? "block" : "none"; if (m) e.scrollIntoView({ block: "center", behavior: "smooth" }); };
   const busy = (b, on, label) => { b.disabled = on; b.dataset.l = b.dataset.l || b.textContent; b.textContent = on ? label : b.dataset.l; };
   const run = async (b, label, fn, ok) => { err(""); busy(b, true, label); try { await fn(); if (ok) toast(ok); } catch (e) { console.error(e); err(authMsg(e)); } finally { if (b.isConnected) busy(b, false); } };
+  $("#rcBack").onclick = () => { authRole = null; try { localStorage.removeItem(INV_KEY); } catch (e) { /* */ } renderAuth(); };
   if (su) {
     $("#toLogin").onclick = () => { authMode = "login"; renderAuth(); };
     $("#signupGo").onclick = e => {
+      if (fam) {
+        const code = $("#code").value.trim().toUpperCase(), alias = $("#alias").value.trim();
+        if (!/^[A-Z0-9]{8}$/.test(code)) return err("상담 선생님께 받은 초대 코드 8자리를 확인해 주세요.");
+        if (!alias) return err("앱에서 쓸 이름(별칭)을 적어 주세요. 실명 대신 ‘엄마’ ‘큰딸’처럼 적어도 돼요.");
+        try { localStorage.setItem(INV_KEY, code); localStorage.setItem(ALIAS_KEY, alias); } catch (x) { /* */ }
+        if (isCounselorEmail(em())) return err("상담자 이메일이에요. 위의 [다른 분으로 들어가기] → 상담자 선생님으로 들어가 주세요.");
+      } else if (!isCounselorEmail(em())) return err("상담자로 등록된 이메일이 아니에요. 내담자 · 가족이시면 [다른 분으로 들어가기]를 눌러 주세요. 상담자 등록은 운영자에게 요청해 주세요.");
       if (!/^\S+@\S+\.\S+$/.test(em())) return err("이메일 주소를 확인해 주세요 (예: name@naver.com).");
       if (pw().length < 8) return err("비밀번호를 8자 이상으로 정해 주세요.");
       if (pw() !== $("#pw2").value) return err("비밀번호 두 칸이 서로 달라요.");
-      run(e.currentTarget, "가입 중…", () => store.signUp(em(), pw()), "가입했어요");
+      run(e.currentTarget, "가입 중…", async () => { await store.signUp(em(), pw()); if (!fam && store.verify) { try { await store.verify(); } catch (x) { /* */ } } }, fam ? "가입했어요 — 가족과 연결하는 중…" : "가입했어요 — 메일함의 인증 링크를 눌러 주세요");
     };
   } else {
     $("#toSignup").onclick = () => { authMode = "signup"; renderAuth(); scrollTo(0, 0); };
-    $("#login").onclick = e => { if (!em() || !pw()) return err("이메일과 비밀번호를 입력해 주세요."); run(e.currentTarget, "로그인 중…", () => store.signIn(em(), pw())); };
+    $("#login").onclick = e => {
+      if (!em() || !pw()) return err("이메일과 비밀번호를 입력해 주세요.");
+      if (!fam && !isCounselorEmail(em())) return err("상담자로 등록된 이메일이 아니에요. 내담자 · 가족이시면 [다른 분으로 들어가기]를 눌러 주세요.");
+      run(e.currentTarget, "로그인 중…", () => store.signIn(em(), pw()));
+    };
     $("#forgot").onclick = e => { if (!em()) return err("이메일을 먼저 입력해 주세요."); run(e.currentTarget, "보내는 중…", () => store.reset(em()), "비밀번호 재설정 메일을 보냈어요"); };
   }
 }
+let autoJoinTried = false;
 function renderJoin() {
   const inv = savedInvite();
   shell("가족 연결하기", `<div class="card">
     <p>상담 선생님께 받은 <b>초대 코드</b>를 입력해 주세요. 코드는 가족 구성원마다 다릅니다.</p>
     <label>초대 코드<input id="code" maxlength="8" style="text-transform:uppercase" placeholder="예: 7KQ2M8XA" value="${esc(inv)}"></label>
-    <label>앱에서 쓸 이름 (별칭)<input id="alias" maxlength="12" placeholder="예: 엄마, 큰딸"></label>
+    <label>앱에서 쓸 이름 (별칭)<input id="alias" maxlength="12" placeholder="예: 엄마, 큰딸" value="${esc((() => { try { return localStorage.getItem(ALIAS_KEY) || ""; } catch (e) { return ""; } })())}"></label>
     <p id="joinErr" role="alert" style="display:none;color:#B04A3A;background:#FBEDEA;border-radius:10px;padding:8px 10px;font-size:14px;margin:8px 0"></p>
     <button class="primary" id="join" style="width:100%;padding:14px;font-size:16px">연결하기</button>
     ${store.mode === "demo" ? '<p class="muted">체험 모드: 상담자 화면 → 가족 → 정보 탭에서 초대 코드를 확인할 수 있어요.</p>' : ""}
@@ -182,11 +211,13 @@ function renderJoin() {
     if (!/^[A-Z0-9]{8}$/.test(code)) return err("초대 코드 8자리를 확인해 주세요.");
     if (!alias) return err("앱에서 쓸 이름(별칭)을 입력해 주세요.");
     err(""); b.disabled = true; b.textContent = "연결 중…";
-    try { await store.joinWithInvite(S.user.uid, code, alias); try { localStorage.removeItem(INV_KEY); } catch (x) { /* */ } toast("가족과 연결됐어요"); location.reload(); }
+    try { await store.joinWithInvite(S.user.uid, code, alias); try { localStorage.removeItem(INV_KEY); localStorage.removeItem(ALIAS_KEY); } catch (x) { /* */ } toast("가족과 연결됐어요"); location.reload(); }
     catch (x) { console.error(x); b.disabled = false; b.textContent = "연결하기";
       err(/not.?found|없|invalid/i.test(String(x && (x.message || x.code))) ? "초대 코드를 찾지 못했어요. 상담 선생님께 받은 코드를 다시 확인해 주세요." : x && x.code === "permission-denied" ? "이미 쓰였거나 만료된 초대 코드예요. 상담 선생님께 새 코드를 받아 주세요." : (x && x.message) || "연결하지 못했어요."); }
   };
   $("#out").onclick = () => store.signOut();
+  // 가입할 때 초대 코드 · 별칭을 적었으면 바로 연결해요
+  if (!autoJoinTried && inv && $("#alias").value.trim()) { autoJoinTried = true; $("#join").click(); }
 }
 
 // ---------- 상담자: 홈 ----------
