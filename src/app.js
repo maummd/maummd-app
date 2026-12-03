@@ -375,7 +375,7 @@ function renderFamily(fid, tab) {
   if (tab === "") {
     body = trashCard(fid, fam, d) + `<div class="card">${phaseStrip(w, fam.phases)}</div>` + IMPORT_CARD("impSess", "📥 회기 기록 불러오기", "예전 회기 기록표(엑셀 · 워드 · PDF · 한글 · 사진)를 올리면 회기 · 날짜를 보고 상태 · 주제 · SOAP 기록을 채워요.") + pastEditor(fam, d) + phasesFor(fam).map(p => `<div class="card"><div class="row">${phaseIcon(p.n, 38)}<h3 style="color:${p.color};margin:0">${esc(p.name)}</h3></div>${d.sessions.filter(s => s.week >= p.weeks[0] && s.week <= p.weeks[1]).map(s => `<a class="item ${s.week === w ? "now" : ""}" href="#fam/${fid}/s/${s.week}"><span class="wk">${s.week}</span><div><b>${esc(s.topic)}</b><div class="muted">${fmtShort(s.date)} (${wd(s.date)})${d.notes[String(s.week)] ? " · 기록 있음" : ""}</div></div><span class="st ${s.status}">${({ planned: "예정", done: "완료", absent: "불참", moved: "변경" })[s.status] || ""}</span></a>`).join("")}</div>`).join("");
   } else if (tab === "dash") {
-    body = familyDash(fam, d);
+    body = (window.MAI ? `<div class="card"><h2>🤖 AI 사례 요약</h2><p class="muted">회기 · 상담 기록 · 과제 · 검사 결과를 모아 지금까지의 변화와 다음 단계를 정리해요. 이름 · 연락처는 가리고 별칭만 보내요.</p><div class="row wrap"><button class="primary" id="aiCase">사례 요약 만들기</button><button id="aiKey">${MAI.has() ? "AI 연결 관리" : "AI 연결하기 (무료 키)"}</button></div></div>` : "") + familyDash(fam, d);
   } else if (tab === "hw") {
     const hw = d.homework.slice().sort((a, b) => b.week - a.week || String(b.assignedAt).localeCompare(String(a.assignedAt)));
     body = `<div class="card"><h2>과제 ${hw.length}건</h2>${hw.length ? hw.map(h => `<a class="item" href="#fam/${fid}/h/${h.id}"><span class="wk">${h.week}</span><div><b>${esc(h.title)}</b><div class="muted">${esc(memberName(fam, h.forMember))} · ${HW_TYPES[h.type] ? HW_TYPES[h.type].name : ""}</div></div><span class="st ${h.feedback ? "done" : h.submission ? "moved" : "planned"}">${h.feedback ? "피드백 완료" : h.submission ? "제출됨" : "미제출"}</span></a>`).join("") : emptyArt("회기 화면에서 과제를 낼 수 있어요.")}</div>`;
@@ -389,6 +389,15 @@ function renderFamily(fid, tab) {
   if (tab === "eval") bindTests(fid, fam, d);
   if (tab === "") { bindTrash(fid, fam, d); bindPastEditor(fid, fam, d); const ib = $("#impSess"); if (ib) ib.onclick = () => importSessions(fid, fam, d); }
   if (tab === "info") { const ib = $("#impMem"); if (ib) ib.onclick = () => importMembers(fid, fam); }
+  if (tab === "dash" && window.MAI) { const k = $("#aiKey"); if (k) k.onclick = () => MAI.setup({ color: "#2F6B5E", onChange: () => render() });
+    const c = $("#aiCase"); if (c) c.onclick = () => MAI.panel({ title: `${fam.alias || "가족"} 사례 요약`, color: "#2F6B5E", build: () => {
+      const ss = d.sessions.slice().sort((a, b) => a.week - b.week), al = m => memberName(fam, m);
+      const lines = ss.map(x => { const n = (d.notes || {})[x.week] || {}; return `[${x.week}주차 ${x.date || ""} ${x.status || ""}] 주제:${x.topic || ""} / 출석:${(x.attendance || []).map(al).join(",")}${n.s || n.a || n.p ? ` / S:${(n.s || "").slice(0, 200)} A:${(n.a || "").slice(0, 200)} P:${(n.p || "").slice(0, 150)}${n.risk ? " ⚠️안전확인" : ""}` : ""}`; });
+      const hw = d.homework.map(h => `${h.week}주차 ${al(h.forMember)} 과제 '${h.title}' ${h.status || ""}`);
+      const ts = (d.evals || []).filter(e => e.kind === "TEST").map(e => `${e.date} ${al(e.memberId)} ${e.test} ${e.total}점 ${e.band}${e.crisis ? " ⚠️" : ""}`);
+      if (!lines.length && !ts.length) return { empty: "아직 회기 · 기록이 없어요." };
+      return { names: [], prompt: `CBT 가족치료 사례입니다 (가족 별칭: ${fam.alias || ""}, 구성원: ${(fam.members || []).map(m => `${m.alias}(${m.role || ""})`).join(", ")}).\n다음을 정리하세요: 1) 지금까지 경과 요약 2) 구성원별 변화와 강점 3) 반복되는 패턴 · 걸림돌 4) 위험 신호 5) 다음 3회기 계획 제안.\n\n[회기]\n${lines.join("\n")}\n\n[과제]\n${hw.slice(-40).join("\n")}\n\n[검사]\n${ts.slice(-30).join("\n")}` };
+    } }); }
   if (tab === "dash") document.querySelectorAll("[data-doc]").forEach(b => b.onclick = () => makeFamilyDoc(b.dataset.doc, fam, d));
 }
 
@@ -598,6 +607,7 @@ function renderSession(fid, w) {
       <label>A · 평가<textarea id="nA" rows="3">${esc(n.a)}</textarea></label>
       <label>P · 계획<textarea id="nP" rows="3">${esc(n.p)}</textarea></label>
       ${window.MScan ? '<button class="small" id="scanN" style="margin:4px 0 8px">📷 활동지 · 생각기록지 스캔 → S에 넣기</button>' : ""}
+      ${window.MAI ? '<button class="small" id="aiSoap" style="margin:4px 0 8px">🤖 AI로 SOAP 다듬기 · 다음 회기 제안</button>' : ""}
       <label class="chk"><input type="checkbox" id="risk"${n.risk ? " checked" : ""}> 안전 관련 확인이 필요한 내용이 있었어요</label>
       <button class="primary" id="saveN">기록 저장</button></div>
     <div class="card"><h2>이번 주 과제 내기</h2>
@@ -629,6 +639,10 @@ function renderSession(fid, w) {
   const scanN = $("#scanN");
   if (scanN) scanN.onclick = () => MScan.open({ app: "maummd", color: "#2F6B5E", forms: ["thought", "free"], who: (fam.members || []).map(m => ({ id: m.id, name: m.alias })), whoLabel: "구성원", applyLabel: "기록에 넣기", doneMsg: "S 칸에 넣었어요 — 확인한 뒤 기록을 저장해 주세요",
     onSave: rec => { const t = $("#nS"); const body = rec.fields ? Object.entries(rec.fields).filter(([, v]) => String(v).trim()).map(([k, v]) => (Object.keys(rec.fields).length > 1 ? `· ${k}: ` : "") + String(v).trim()).join("\n") : `총점 ${rec.total}${rec.band ? " (" + rec.band + ")" : ""}`; t.value = (t.value.trim() ? t.value.trim() + "\n\n" : "") + `[${rec.name}${rec.who ? " · " + rec.who.name : ""}]\n` + body + (rec.memo ? "\n메모: " + rec.memo : ""); } });
+  const aiS = $("#aiSoap"); if (aiS) aiS.onclick = () => MAI.panel({ title: `${w}주차 SOAP 다듬기`, color: "#2F6B5E", intro: "적어 둔 메모를 SOAP 형식으로 다듬고, 다음 회기 제안을 붙여요. 별칭 외 이름 · 연락처는 가려요.", useLabel: "기록 칸에 넣기",
+    build: () => { const t = ["S", "O", "A", "P"].map(k => `${k}: ${$("#n" + k).value}`).join("\n"); if (!t.replace(/[SOAP]:\s*/g, "").trim()) return { empty: "S · O · A · P 중 한 칸이라도 메모를 먼저 적어 주세요." };
+      return { prompt: `CBT 가족치료 ${w}주차 회기 기록입니다. 회기 주제: ${s.topic || ""} / 목표: ${s.goal || ""} / 과제: ${s.hwTitle || ""}\n\n${t}\n\n1) 위 메모를 전문적인 SOAP 기록으로 다듬어 'S:', 'O:', 'A:', 'P:' 네 줄 머리말로 출력 (없는 내용은 지어내지 말고 '-')\n2) 그 아래 '---' 줄 다음에 다음 회기 제안 3가지와 확인할 위험 신호`, names: [] }; },
+    onUse: text => { const main = text.split(/\n-{3,}\n/)[0]; ["S", "O", "A", "P"].forEach(k => { const m = main.match(new RegExp("(?:^|\\n)\\**" + k + "\\**\\s*[:：·]\\**\\s*([\\s\\S]*?)(?=\\n\\**[SOAP]\\**\\s*[:：·]|$)")); if (m && m[1].trim() && m[1].trim() !== "-") $("#n" + k).value = m[1].trim(); }); toast("기록 칸에 넣었어요 — 확인 후 [기록 저장]을 눌러 주세요"); } });
   $("#saveN").onclick = () => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, s: $("#nS").value, o: $("#nO").value, a: $("#nA").value, p: $("#nP").value, risk: $("#risk").checked, updatedAt: new Date().toISOString() }), "상담 기록을 저장했어요");
   $("#giveHw").onclick = async () => {
     const to = Array.from(document.querySelectorAll("[data-to]")).filter(x => x.checked).map(x => x.dataset.to);
