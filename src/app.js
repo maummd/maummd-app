@@ -557,7 +557,7 @@ function contactLinks(c) {
 function memberEditor(fam, fid) {
   const ct = fid ? contactsOf(fid) : {};
   return `<div class="card"><h2>구성원 수정</h2><p class="muted">별칭 · 역할 · 초점을 바꾸거나 구성원을 추가할 수 있어요. 새 구성원은 초대 코드가 바로 발급돼요.</p>
-    ${(fam.members || []).map((m, i) => `<div class="mem2" data-mi="${i}"><div class="row"><span class="avatar" style="background:${SERIES[i % SERIES.length]}">${esc(m.alias.slice(0, 1))}</span><input data-mf="alias" maxlength="12" value="${esc(m.alias)}"><button class="dice" data-mdice="${i}">🎲</button><button type="button" data-mdel="${i}" title="구성원 지우기" style="margin:0;padding:6px 9px;background:#FFF4F2;border-color:#F2C9C3">🗑️</button></div>
+    ${(fam.members || []).map((m, i) => `<div class="mem2" data-mi="${i}"><div class="row"><span class="avatar" style="background:${SERIES[i % SERIES.length]}">${esc(m.alias.slice(0, 1))}</span><input data-mf="alias" maxlength="12" value="${esc(m.alias)}"><button class="dice" data-mdice="${i}">🎲</button><button type="button" data-mdel="${i}" title="구성원 지우기" style="flex:none;min-width:40px;margin:0;padding:6px 9px;background:#FFF4F2;border-color:#F2C9C3">🗑️</button></div>
       <div class="row"><select data-mf="role">${ROLES.map(o => `<option${o === m.role ? " selected" : ""}>${o}</option>`).join("")}</select><select data-mf="focus">${FOCUSES.map(o => `<option${o === m.focus ? " selected" : ""}>${o}</option>`).join("")}</select></div>
       <div class="row"><input data-mf="phone" type="tel" inputmode="tel" placeholder="📞 휴대폰" value="${esc((ct[m.id] || {}).phone || "")}"><input data-mf="email" type="email" inputmode="email" placeholder="📧 이메일" value="${esc((ct[m.id] || {}).email || "")}"></div></div>`).join("")}
     <p class="muted" style="font-size:12.5px">🔒 연락처는 상담자만 볼 수 있어요. 가족 구성원 화면에는 나오지 않아요.</p>
@@ -655,17 +655,22 @@ function renderSession(fid, w) {
   const aiS = $("#aiSoap"); if (aiS) aiS.onclick = () => MAI.panel({ title: `${w}주차 SOAP 다듬기`, color: "#2F6B5E", intro: "적어 둔 메모를 SOAP 형식으로 다듬고, 다음 회기 제안을 붙여요. 별칭 외 이름 · 연락처는 가려요.", useLabel: "기록 칸에 넣기",
     build: () => { const t = ["S", "O", "A", "P"].map(k => `${k}: ${$("#n" + k).value}`).join("\n"); if (!t.replace(/[SOAP]:\s*/g, "").trim()) return { empty: "S · O · A · P 중 한 칸이라도 메모를 먼저 적어 주세요." };
       return { prompt: `CBT 가족치료 ${w}주차 회기 기록입니다. 회기 주제: ${s.topic || ""} / 목표: ${s.goal || ""} / 과제: ${s.hwTitle || ""}\n\n${t}\n\n1) 위 메모를 전문적인 SOAP 기록으로 다듬어 'S:', 'O:', 'A:', 'P:' 네 줄 머리말로 출력 (없는 내용은 지어내지 말고 '-')\n2) 그 아래 '---' 줄 다음에 다음 회기 제안 3가지와 확인할 위험 신호`, names: [] }; },
-    onUse: text => { const main = text.split(/\n-{3,}\n/)[0]; ["S", "O", "A", "P"].forEach(k => { const m = main.match(new RegExp("(?:^|\\n)\\**" + k + "\\**\\s*[:：·]\\**\\s*([\\s\\S]*?)(?=\\n\\**[SOAP]\\**\\s*[:：·]|$)")); if (m && m[1].trim() && m[1].trim() !== "-") $("#n" + k).value = m[1].trim(); }); toast("기록 칸에 넣었어요 — 확인 후 [기록 저장]을 눌러 주세요"); } });
+    onUse: text => { const main = text.split(/\n-{3,}\n/)[0], got = {};
+      ["S", "O", "A", "P"].forEach(k => { const m = main.match(new RegExp("(?:^|\\n)[#>\\s]*\\**" + k + "\\**\\s*(?:\\([^)]*\\))?\\s*[:：·]\\**\\s*([\\s\\S]*?)(?=\\n[#>\\s]*\\**[SOAP]\\**\\s*(?:\\([^)]*\\))?\\s*[:：·]|$)")); if (m && m[1].trim() && m[1].trim() !== "-") got[k.toLowerCase()] = m[1].replace(/\\*\\*/g, "").trim(); });
+      if (!Object.keys(got).length) { toast("AI 답에서 S · O · A · P를 찾지 못했어요 — [복사]로 붙여 넣어 주세요"); return; }
+      // 화면에 기록 칸이 있으면 채우고, 화면이 바뀌었어도 이 회기 기록에 바로 저장해요
+      const cur = {}; ["s", "o", "a", "p"].forEach(k => { const el = $("#n" + k.toUpperCase()); if (got[k] != null && el) el.value = got[k]; cur[k] = got[k] != null ? got[k] : (el ? el.value : (n[k] || "")); });
+      act(() => store.set(`families/${fid}/notes/${w}`, { week: w, ...cur, updatedAt: new Date().toISOString() }), `${w}주차 기록 칸에 넣고 저장했어요`); } });
   // 🎙 녹취 · 질적분석
   const aliases = (fam.members || []).map(m => m.alias).filter(Boolean);
   const qualRun = (txt) => MAI.panel({ title: `${w}주차 상담 질적분석`, color: "#2F6B5E", intro: "녹취록 · 기록을 주제 분석해요. 결과는 📥 저장 · 공유로 PDF · 워드로 받을 수 있어요.", useLabel: "이 회기 기록에 저장",
-    build: () => { const t = (txt || $("#nTx").value || "").trim(), soap = ["S", "O", "A", "P"].map(k => `${k}: ${$("#n" + k).value}`).join("\n");
+    build: () => { const v = id => { const e = $(id); return e ? e.value : ""; }, t = (txt || v("#nTx") || n.tx || "").trim(), soap = ["S", "O", "A", "P"].map(k => `${k}: ${v("#n" + k) || n[k.toLowerCase()] || ""}`).join("\n");
       if (!t && !soap.replace(/[SOAP]:\s*/g, "").trim()) return { empty: "녹취록이나 S · O · A · P 메모를 먼저 넣어 주세요." };
       return { extra: { maxTokens: 8192 }, prompt: MAI.qualPrompt(`[회기 정보] CBT 가족치료 ${w}주차 · 주제: ${s.topic || ""} · 목표: ${s.goal || ""} · 구성원(별칭): ${aliases.join(", ")}\n[상담자 SOAP 메모]\n${soap}\n[녹취록]\n${t.slice(0, 60000) || "(없음)"}`, "CBT 가족치료 회기") }; },
-    onUse: text => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, tx: $("#nTx").value, qual: text, qualAt: new Date().toISOString() }), "질적분석을 이 회기 기록에 저장했어요") });
+    onUse: text => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, ...($("#nTx") ? { tx: $("#nTx").value } : {}), qual: text, qualAt: new Date().toISOString() }), "질적분석을 이 회기 기록에 저장했어요") });
   const recA = $("#recA"); if (recA) recA.onclick = () => MAI.audio({ title: `${w}주차 상담 녹음 받아쓰기`, color: "#2F6B5E", kind: "가족상담", speakers: "상담자, " + (aliases.length ? aliases.join(", ") : "내담자1, 내담자2"), useLabel: "녹취록 칸에 넣기",
-    onText: t => { const x = $("#nTx"); x.value = (x.value.trim() ? x.value.trim() + "\n\n" : "") + t; toast("녹취록 칸에 넣었어요 — ‘녹취록 저장’을 눌러 주세요"); },
-    onAnalyze: t => { const x = $("#nTx"); x.value = (x.value.trim() ? x.value.trim() + "\n\n" : "") + t; qualRun(x.value); } });
+    onText: t => { const x = $("#nTx"), all = ((x ? x.value : (n.tx || "")).trim() ? (x ? x.value : n.tx).trim() + "\n\n" : "") + t; if (x) x.value = all; act(() => store.set(`families/${fid}/notes/${w}`, { week: w, tx: all, updatedAt: new Date().toISOString() }), "녹취록 칸에 넣고 저장했어요"); },
+    onAnalyze: t => { const x = $("#nTx"), all = ((x ? x.value : (n.tx || "")).trim() ? (x ? x.value : n.tx).trim() + "\n\n" : "") + t; if (x) x.value = all; store.set(`families/${fid}/notes/${w}`, { week: w, tx: all, updatedAt: new Date().toISOString() }).catch(() => {}); qualRun(all); } });
   const qualA = $("#qualA"); if (qualA) qualA.onclick = () => qualRun();
   const qualDl = $("#qualDl"); if (qualDl) qualDl.onclick = () => MAI.exportText(`${fam.alias} ${w}주차 상담 질적분석`, n.qual, "#2F6B5E");
   $("#saveTx").onclick = () => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, tx: $("#nTx").value, updatedAt: new Date().toISOString() }), "녹취록을 저장했어요");
