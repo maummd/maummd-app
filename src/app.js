@@ -854,6 +854,7 @@ function renderAccount() {
   shell("설정", `<div class="card"><h2>계정</h2><p>${esc(S.user.email)}</p><p class="muted">${S.user.role === "counselor" ? "상담자 계정" : "가족 구성원 계정 · " + esc(S.user.profile && S.user.profile.alias)}</p>
     ${store.mode === "firebase" ? '<button id="out">로그아웃</button>' : '<p class="muted">체험 모드에서는 로그인 없이 상담자 · 내담자 화면을 바꿔 볼 수 있어요.</p>'}</div>
     <div class="card"><h2>🔔 알림</h2><p class="muted">${S.user.role === "counselor" ? "회기 · 평가 시점 · 기록 정리 알림" : "상담 날 · 과제 · 마음 쉼표 알림"}을 켜고, 시간과 요일을 바꿀 수 있어요.</p><button class="primary" id="remind">알림 설정</button></div>
+<div class="card"><h2>📣 다른 사람에게 소개하기</h2><p class="muted" style="margin:0 0 8px">함께 일하는 상담자 · 가족치료사에게 앱 주소 · QR · 소개글을 카톡 · 문자 · 메일로 보내요. 내 기록은 담기지 않아요.</p>${window.MShare?MShare.button('maummd','#2F6B5E'):''}</div>
     <div class="card"><h2>개인정보 안내</h2><p class="muted">상담 기록은 상담자만 볼 수 있고, 가족 구성원은 자신의 과제와 평가만 볼 수 있어요. 앱에는 실명 대신 별칭을 사용해 주세요.</p></div>
     <div class="card"><h2>문의</h2><p class="muted">가족상담연구소 마음재활정원 · maumm.org</p></div>`);
   const o = $("#out"); if (o) o.onclick = () => { stopAll(); store.signOut(); };
