@@ -373,7 +373,7 @@ function renderFamily(fid, tab) {
   const w = weekOf(fam);
   let body = "";
   if (tab === "") {
-    body = trashCard(fid, fam, d) + `<div class="card">${phaseStrip(w, fam.phases)}</div>` + IMPORT_CARD("impSess", "📥 회기 기록 불러오기", "예전 회기 기록표(엑셀 · 워드 · PDF · 한글 · 사진)를 올리면 회기 · 날짜를 보고 상태 · 주제 · SOAP 기록을 채워요.") + pastEditor(fam, d) + phasesFor(fam).map(p => `<div class="card"><div class="row">${phaseIcon(p.n, 38)}<h3 style="color:${p.color};margin:0">${esc(p.name)}</h3></div>${d.sessions.filter(s => s.week >= p.weeks[0] && s.week <= p.weeks[1]).map(s => `<a class="item ${s.week === w ? "now" : ""}" href="#fam/${fid}/s/${s.week}"><span class="wk">${s.week}</span><div><b>${esc(s.topic)}</b><div class="muted">${fmtShort(s.date)} (${wd(s.date)})${d.notes[String(s.week)] ? " · 기록 있음" : ""}</div></div><span class="st ${s.status}">${({ planned: "예정", done: "완료", absent: "불참", moved: "변경" })[s.status] || ""}</span></a>`).join("")}</div>`).join("");
+    body = trashCard(fid, fam, d) + boardCard(fid) + `<div class="card">${phaseStrip(w, fam.phases)}</div>` + IMPORT_CARD("impSess", "📥 회기 기록 불러오기", "예전 회기 기록표(엑셀 · 워드 · PDF · 한글 · 사진)를 올리면 회기 · 날짜를 보고 상태 · 주제 · SOAP 기록을 채워요.") + pastEditor(fam, d) + phasesFor(fam).map(p => `<div class="card"><div class="row">${phaseIcon(p.n, 38)}<h3 style="color:${p.color};margin:0">${esc(p.name)}</h3></div>${d.sessions.filter(s => s.week >= p.weeks[0] && s.week <= p.weeks[1]).map(s => `<a class="item ${s.week === w ? "now" : ""}" href="#fam/${fid}/s/${s.week}"><span class="wk">${s.week}</span><div><b>${esc(s.topic)}</b><div class="muted">${fmtShort(s.date)} (${wd(s.date)})${d.notes[String(s.week)] ? " · 기록 있음" : ""}</div></div><span class="st ${s.status}">${({ planned: "예정", done: "완료", absent: "불참", moved: "변경" })[s.status] || ""}</span></a>`).join("")}</div>`).join("");
   } else if (tab === "dash") {
     body = (window.MAI ? `<div class="card"><h2>🤖 AI 사례 요약</h2><p class="muted">회기 · 상담 기록 · 과제 · 검사 결과를 모아 지금까지의 변화와 다음 단계를 정리해요. 이름 · 연락처는 가리고 별칭만 보내요.</p><div class="row wrap"><button class="primary" id="aiCase">사례 요약 만들기</button><button id="aiQual">🔎 질적분석 보고서 (전 회기)</button><button id="aiKey">${MAI.has() ? "AI 연결 관리" : "AI 연결하기 (무료 키)"}</button></div></div>` : "") + familyDash(fam, d);
   } else if (tab === "hw") {
@@ -769,6 +769,32 @@ function renderEvalEntry(fid, point, mid) {
 }
 
 // ---------- 내담자 ----------
+// ---------- 💬 가족 소통방 (상담자 + 그 가족만) ----------
+const BOARD_SUBS = {};
+function boardWatch(fid) { // 새 글 수 표시용
+  if (BOARD_SUBS[fid] || !window.MBoard) return;
+  BOARD_SUBS[fid] = { posts: [], unsub: store.listen(`families/${fid}/posts`, null, l => { BOARD_SUBS[fid].posts = l; const b = document.querySelector(`[data-board="${fid}"] .bn`); if (b) { const n = MBoard.unread(l, "mmd-" + fid, S.user && S.user.uid); b.textContent = n ? ` · 새 글 ${n}` : ""; } }, () => {}) };
+}
+function boardCard(fid) {
+  if (!window.MBoard) return "";
+  boardWatch(fid);
+  const n = MBoard.unread((BOARD_SUBS[fid] || {}).posts, "mmd-" + fid, S.user && S.user.uid);
+  const co = S.user.role === "counselor";
+  return `<div class="card"><div class="spread"><h2 style="margin:0">💬 가족 소통방</h2><button class="${n ? "primary" : ""}" data-board="${fid}">열기<span class="bn">${n ? ` · 새 글 ${n}` : ""}</span></button></div><p class="muted" style="margin-top:6px">${co ? "이 가족과 상담자만 보는 게시판이에요. 공지 · 회기 안내 · 질문 답변 · 실천 나눔에 써요." : "상담 선생님과 우리 가족만 보는 공간이에요. 궁금한 점, 이번 주 실천, 고마운 마음을 나눠요."}</p></div>`;
+}
+function openBoard(fid) {
+  const fam = famData(fid).info || {}, co = S.user.role === "counselor";
+  MBoard.open({ key: "mmd-" + fid, title: `${fam.alias || "우리 가족"} 소통방`, color: "#2F6B5E",
+    me: { uid: S.user.uid, name: co ? "상담 선생님" : (S.user.profile && S.user.profile.alias) || "가족", admin: co },
+    cats: [["talk", "이야기"], ["q", "질문"], ["share", "실천 나눔"], ["thanks", "고마워요"]],
+    note: "상담 선생님과 우리 가족만 볼 수 있어요. 서로를 탓하는 말보다 ‘나’의 마음을 전해요. 급한 위기는 109(24시간) · 119로 연락하세요.",
+    listen: (cb, err) => store.listen(`families/${fid}/posts`, null, cb, err),
+    add: d => store.put(`families/${fid}/posts/p${Date.now().toString(36)}${rid(4).toLowerCase()}`, d),
+    patch: (id, d) => store.set(`families/${fid}/posts/${id}`, d),
+    del: id => store.del(`families/${fid}/posts/${id}`),
+    onClose: () => renderSafe() });
+}
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-board]"); if (b) openBoard(b.dataset.board); });
 function renderClientHome() {
   const prof = S.user.profile, fid = prof.familyId;
   watchFamily(fid);
@@ -787,6 +813,7 @@ function renderClientHome() {
     <div class="card"><h2>우리 가족의 1년 여정</h2>${journey(w, ph.map(p => p.short))}<p class="muted center">${w < 1 ? "곧 첫 회기를 시작해요" : w > 52 ? "1년 여정을 모두 마쳤어요" : `지금은 ${esc(phaseOf(w, fam).name)} · ${w}주차`}</p></div>
     <div class="card"><div class="dash">${ring(Math.max(0, Math.min(52, w)) / 52, w < 1 ? "0주" : Math.min(52, w) + "주", "52주 중")}${ring(all ? sub / all : 0, all ? Math.round((sub / all) * 100) + "%" : "-", `과제 ${sub}/${all}`, "#D98C4A")}</div></div>
     ${due.map(p => `<a class="alert blue" href="#selfeval/${p.key}">${p.name} 자체 평가를 작성해 주세요 ›</a>`).join("")}
+    ${boardCard(fid)}
     ${clientTestsCard()}
     <div class="card"><h2>해야 할 과제 ${todo.length}</h2>${todo.length ? todo.map(h => `<a class="item" href="#h/${h.id}"><span class="wk">${h.week}</span><div><b>${esc(h.title)}</b><div class="muted">${HW_TYPES[h.type] ? HW_TYPES[h.type].name : ""}</div></div><span class="go">›</span></a>`).join("") : emptyArt("밀린 과제가 없어요.")}</div>
     <div class="card"><h2>제출한 과제</h2>${doneHw.length ? doneHw.map(h => `<a class="item" href="#h/${h.id}"><span class="wk">${h.week}</span><div>${esc(h.title)}</div><span class="st ${h.feedback ? "done" : "moved"}">${h.feedback ? "피드백 도착" : "검토 중"}</span></a>`).join("") : '<p class="muted">아직 없어요.</p>'}</div>

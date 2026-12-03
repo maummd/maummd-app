@@ -60,6 +60,22 @@ service cloud.firestore {
         allow write: if isCounselor();
       }
 
+      // 가족 소통방: 상담자와 그 가족만. 글쓴이 본인만 고치고, 다른 가족은 댓글 · 공감만 달 수 있어요. 공지는 상담자만.
+      match /posts/{pid} {
+        allow read: if isCounselor() || inFamily(fid);
+        allow create: if (isCounselor() || inFamily(fid))
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.body is string && request.resource.data.body.size() <= 3000
+          && (isCounselor() || (request.resource.data.notice == false && request.resource.data.pinned == false));
+        allow update: if isCounselor()
+          || (inFamily(fid) && resource.data.uid == request.auth.uid && request.resource.data.uid == resource.data.uid
+              && request.resource.data.notice == resource.data.notice && request.resource.data.pinned == resource.data.pinned
+              && request.resource.data.body.size() <= 3000)
+          || (inFamily(fid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['comments', 'likes'])
+              && request.resource.data.comments.size() <= 300);
+        allow delete: if isCounselor() || (inFamily(fid) && resource.data.uid == request.auth.uid);
+      }
+
       // 상담 기록(SOAP): 상담자만.
       match /notes/{week} {
         allow read, write: if isCounselor();
