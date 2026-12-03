@@ -974,6 +974,7 @@ function docShell(title, body, { confidential = false, note = "" } = {}) {
     <div class="foot">${note ? esc(note) + "<br>" : ""}${confidential ? "본 문서는 상담 내용과 심리검사 결과가 담긴 비밀보장 자료입니다. 내담자의 동의 없이 제3자에게 제공하거나 열람하게 해서는 안 됩니다.<br>" : ""}마음엠디 · maumm.org</div></body></html>`;
 }
 function exportDoc(html, name) {
+  if (window.MExport) { MExport.open(html, name, { color: "#2F6B5E" }); return; }
   if (window.NativeDoc && typeof window.NativeDoc.printHtml === "function") { window.NativeDoc.printHtml(name, html); return; }
   try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([html], { type: "text/html" })); a.download = name + ".html"; document.body.appendChild(a); a.click(); a.remove(); toast("문서 파일을 저장했어요. 열어서 인쇄 · PDF 저장하세요"); }
   catch (e) { toast("문서를 만들지 못했어요"); }
