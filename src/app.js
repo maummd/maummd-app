@@ -460,6 +460,7 @@ function familyInfo(fid, fam, d) {
   const c = completion(fam, d);
   return `<div class="card"><h2>가족 정보</h2><div class="item"><div>관리 번호</div><b class="code">${esc(fam.code || "-")}</b></div><div class="item"><div>프로그램</div><b>${esc(programOf(fam.program).name)}</b></div><div class="item"><div>회기 일정</div><b>${meet(fam)}</b></div></div>${scheduleEditor(fam, d)}${memberEditor(fam, fid)}<div class="card"><h2>구성원과 초대 코드</h2><p class="muted">구성원마다 코드를 전달하면, 그 사람만 자기 과제와 일정을 볼 수 있어요.</p>
     ${(fam.members || []).map(m => { const inv = d.invites.find(i => i.memberId === m.id && i.active); return `<div class="item"><div><b>${esc(m.alias)}</b> ${m.role ? `<span class="pill gray">${esc(m.role)}</span> ` : ""}<span class="pill">${esc(m.focus)}</span><div class="muted">초대 코드: <b class="code">${inv ? esc(inv.id) : "없음"}</b></div>${contactLinks(contactsOf(fid)[m.id])}</div>${inv ? `<div class="row" style="gap:6px"><button data-copy="${esc(inv.id)}">복사</button><button class="primary" style="margin-top:0" data-sendinv="${esc(inv.id)}" data-who="${esc(m.alias)}" data-mid="${esc(m.id)}">📤 보내기</button></div>` : `<button data-newinv="${esc(m.id)}">발급</button>`}</div>`; }).join("")}</div>
+    ${contractCard(fid, fam)}
     <div class="card"><h2>수료 조건</h2><p class="muted">16주 이상 진행 + 구성원별 매월 과제 1회 이상 제출 (계약서 제3조 5항)</p>
       <div class="item"><div>완료한 회기</div><b>${c.done} / 16주 ${c.done >= 16 ? "✓" : ""}</b></div>
       ${c.per.map(p => `<div class="item"><div>${esc(p.mem.alias)} 과제 제출한 달</div><b>${p.met} / ${p.total}개월 ${p.met >= p.total && p.total ? "✓" : ""}</b></div>`).join("")}
@@ -467,6 +468,7 @@ function familyInfo(fid, fam, d) {
     <div class="card"><h2>가족 관리</h2><div class="row wrap"><button id="close">${fam.status === "closed" ? "종결 취소" : "종결 처리"}</button></div>${DEL_BTN("delFam", "이 가족 삭제 (회기 · 기록 · 과제 · 평가 모두)")}</div>`;
 }
 function bindFamilyInfo(fid, fam, d) {
+  const co = $("#ctOpen"); if (co) co.onclick = () => { location.hash = `#fam/${fid}/contract`; };
   bindScheduleEditor(fid, fam, d); bindMemberEditor(fid, fam);
   document.querySelectorAll("[data-sendinv]").forEach(b => b.onclick = async () => {
     let MR; try { MR = await loadReader(); } catch (e) { return toast(e.message); }
@@ -907,6 +909,7 @@ function render() {
       if (parts[2] === "s") return renderSession(parts[1], Number(parts[3]));
       if (parts[2] === "h") return renderHomework(parts[1], parts[3]);
       if (parts[2] === "e") return renderEvalEntry(parts[1], parts[3], parts[4]);
+      if (parts[2] === "contract") return renderContract(parts[1]);
       return renderFamily(parts[1], parts[2] || "");
     }
     return renderCounselorHome();
@@ -1049,6 +1052,148 @@ function makeFamilyDoc(kind, fam, d) {
   if (kind === "guide") exportDoc(familyGuideDoc(fam, d), `${nm}_상담안내_${stamp}`);
   else if (kind === "report") { toast("비밀보장 자료예요. 내담자 동의 범위 안에서만 공유하세요"); exportDoc(progressReportDoc(fam, d), `${nm}_상담경과보고서_${stamp}`); }
   else if (kind === "cert") { const n = ($("#certName") && $("#certName").value.trim()) || ""; exportDoc(certDoc(fam, d, n), `${nm}_수료증_${stamp}`); }
+}
+
+// ---------- 📝 상담료 계약서 자동 생성 ----------
+// 계약 조건(상담료 · 회기 · 취소 · 환불 · 비밀보장)은 가족 문서(families/{fid}.contract)에 저장해요.
+// 내담자 · 보호자 실명과 서명은 서버에 저장하지 않고, 이 화면에서 만든 문서(PDF 등)에만 들어가요.
+const CT_DEFAULT = {
+  org: "가족상담연구소 마음재활정원", rep: "", bizNo: "", orgTel: "", orgAddr: "", counselor: "",
+  count: 52, minutes: 60, mode: "대면", place: "",
+  fee: 0, plan: "session", prepay: 0, discount: 0, discountWhy: "", payDay: "매 회기 당일", bank: "", holder: "", account: "", receipt: true,
+  cancelHrs: 24, lateFee: 50, noShowFee: 100, refundDeduct: 10, keepYears: 3, record: false, extra: "",
+};
+const PLAN_NAME = { session: "회기마다 내기", month: "매월 내기 (그 달 회기 수만큼)", lump: "한 번에 미리 내기 (선납)" };
+const won = n => (Math.round(+n || 0)).toLocaleString("ko-KR") + "원";
+const CT_DRAFT = {}; // 고치는 중인 조건 (서명 창을 열고 닫아도 유지)
+const SIG = {}; // 서명 이미지: 화면에서만 쓰고 저장하지 않아요
+function ctDefaults(fid) {
+  // 가장 최근에 다른 가족에 쓴 기관 · 상담료 조건을 기본값으로 가져와요
+  const last = S.families.filter(f => f.id !== fid && f.contract).sort((a, b) => String(b.contract.updatedAt || "").localeCompare(String(a.contract.updatedAt || "")))[0];
+  const base = Object.assign({}, CT_DEFAULT, last ? last.contract : {});
+  delete base.signedAt; delete base.updatedAt;
+  return base;
+}
+function ctMath(c) {
+  const total = (+c.fee || 0) * (+c.count || 0);
+  const disc = Math.min(100, Math.max(0, +c.discount || 0)), pre = c.plan === "lump" ? Math.min(100, Math.max(0, +c.prepay || 0)) : 0;
+  const per = (+c.fee || 0) * (1 - disc / 100);
+  const due = per * (+c.count || 0) * (1 - pre / 100);
+  return { total, per, due, disc, pre };
+}
+function contractCard(fid, fam) {
+  const c = fam.contract;
+  return `<div class="card"><h2>📝 상담료 계약서</h2>${c ? `<div class="item"><div>회기당 상담료</div><b>${won(c.fee)}${+c.discount ? ` (감면 ${c.discount}%)` : ""}</b></div><div class="item"><div>내는 방법</div><b>${esc(PLAN_NAME[c.plan] || "")}</b></div><div class="item"><div>계약일</div><b>${c.signedAt ? esc(fmt(c.signedAt)) : "서명 전"}</b></div>` : '<p class="muted">프로그램 · 일정 · 구성원 정보로 계약서를 자동으로 만들어요. 상담료 · 취소 · 환불 · 비밀보장 조항을 고르고 바로 서명 · PDF로 받을 수 있어요.</p>'}
+    <button class="primary" id="ctOpen" style="width:100%;margin-top:8px">${c ? "계약서 열기 · 고치기" : "계약서 만들기"}</button></div>`;
+}
+function renderContract(fid) {
+  watchFamily(fid);
+  const d = famData(fid), fam = d.info;
+  if (!fam) return shell("불러오는 중", '<p class="muted">가족 정보를 불러오고 있어요…</p>', { back: `#fam/${fid}/info` });
+  const c = CT_DRAFT[fid] || (CT_DRAFT[fid] = Object.assign({}, ctDefaults(fid), fam.contract || {}));
+  const sg = SIG[fid] || (SIG[fid] = { client: "", guardian: "", counselor: "", clientName: "", guardianName: "", relation: "", minor: false, agree: [false, false, false] });
+  const inp = (k, label, type = "text", attrs = "") => `<label>${label}<input data-ct="${k}" type="${type}" value="${esc(c[k] == null ? "" : c[k])}" ${attrs}></label>`;
+  const sel = (k, label, opts) => `<label>${label}<select data-ct="${k}">${opts.map(([v, t]) => `<option value="${v}" ${String(c[k]) === String(v) ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+  shell("상담료 계약서", `
+    <div class="note">🔒 계약 조건만 저장돼요. 내담자 · 보호자 이름과 서명은 저장하지 않고, 만든 문서(PDF · 워드 · 사진)에만 들어가요. 문서는 내담자에게 1부 드리고 기관에서 1부 보관하세요.</div>
+    <div class="card"><h2>1. 기관 · 상담자</h2>${inp("org", "기관 이름")}${inp("rep", "대표자")}${inp("bizNo", "사업자등록번호 (선택)")}${inp("orgTel", "기관 연락처")}${inp("orgAddr", "기관 주소 (계약서에만 들어가요)")}${inp("counselor", "담당 상담자 이름")}</div>
+    <div class="card"><h2>2. 상담 내용</h2><p class="muted">${esc(programOf(fam.program).name)} · ${esc(meet(fam))} · 시작 ${esc(fmt(fam.startDate))} · 구성원 ${(fam.members || []).length}명</p>
+      <div class="row wrap">${inp("count", "총 회기 수", "number", 'min="1" max="200"')}${inp("minutes", "회기 시간(분)", "number", 'min="10" max="240"')}</div>
+      ${sel("mode", "진행 방식", [["대면", "대면"], ["온라인", "온라인(화상)"], ["대면 · 온라인 병행", "대면 · 온라인 병행"]])}${inp("place", "장소 (선택)")}</div>
+    <div class="card"><h2>3. 상담료</h2>
+      <div class="row wrap">${inp("fee", "회기당 상담료(원)", "number", 'min="0" step="1000"')}${inp("discount", "감면(%)", "number", 'min="0" max="100"')}</div>${inp("discountWhy", "감면 사유 (예: 기초생활수급, 다자녀 · 선택)")}
+      ${sel("plan", "내는 방법", Object.entries(PLAN_NAME))}
+      <div id="ctPre" ${c.plan === "lump" ? "" : "hidden"}>${inp("prepay", "선납 할인(%)", "number", 'min="0" max="50"')}</div>
+      ${inp("payDay", "내는 날 (예: 매 회기 당일, 매월 5일)")}
+      <div class="row wrap">${inp("bank", "은행")}${inp("holder", "예금주")}</div>${inp("account", "계좌번호 (계약서에만 들어가요)")}
+      <label class="row" style="gap:8px;align-items:center"><input type="checkbox" data-ct="receipt" ${c.receipt ? "checked" : ""} style="width:auto"> 현금영수증 · 영수증 발급</label>
+      <div class="item" id="ctSum"></div></div>
+    <div class="card"><h2>4. 취소 · 환불 · 기록</h2>
+      <div class="row wrap">${inp("cancelHrs", "무료 변경 기한(시간 전)", "number", 'min="0" max="168"')}${inp("lateFee", "기한 지난 취소(% 청구)", "number", 'min="0" max="100"')}${inp("noShowFee", "연락 없는 불참(% 청구)", "number", 'min="0" max="100"')}</div>
+      <div class="row wrap">${inp("refundDeduct", "선납 환불 시 공제(%)", "number", 'min="0" max="30"')}${inp("keepYears", "상담 기록 보관(종결 후 년)", "number", 'min="1" max="10"')}</div>
+      <label class="row" style="gap:8px;align-items:center"><input type="checkbox" data-ct="record" ${c.record ? "checked" : ""} style="width:auto"> 녹음 · 녹화 동의란 넣기 (슈퍼비전 · 교육용)</label>
+      <label>추가 조항 (선택)<textarea data-ct="extra" rows="3">${esc(c.extra || "")}</textarea></label>
+      <div class="row wrap" style="margin-top:8px"><button class="primary" id="ctSave">💾 조건 저장</button></div></div>
+    <div class="card"><h2>5. 서명 (저장 안 함)</h2><p class="muted">이름은 문서에만 들어가요. 직접 서명하거나, 비워 두고 출력한 뒤 손으로 서명해도 돼요.</p>
+      <label>내담자(가족 대표) 이름<input id="sgClient" value="${esc(sg.clientName)}" autocomplete="off"></label>
+      <label class="row" style="gap:8px;align-items:center"><input type="checkbox" id="sgMinor" ${sg.minor ? "checked" : ""} style="width:auto"> 내담자가 만 19세 미만이에요 (법정대리인 동의)</label>
+      <div id="sgG" ${sg.minor ? "" : "hidden"}><label>법정대리인 이름<input id="sgGuard" value="${esc(sg.guardianName)}" autocomplete="off"></label><label>관계<input id="sgRel" value="${esc(sg.relation)}" placeholder="예: 부, 모"></label></div>
+      <p class="muted" style="margin:10px 0 0">내담자 동의 (설명한 뒤 함께 체크)</p>${["개인정보 수집 · 이용 (필수)", "민감정보(정신건강 · 심리검사) 처리 (필수)", "상담 녹음 · 녹화 (선택)"].map((t, i) => i === 2 && !c.record ? "" : `<label class="row" style="gap:8px;align-items:center"><input type="checkbox" data-agree="${i}" ${sg.agree[i] ? "checked" : ""} style="width:auto"> ${t}</label>`).join("")}
+      <div class="row wrap" style="margin-top:8px"><button data-sign="client">${sg.client ? "✅" : "✍️"} 내담자 서명</button><button data-sign="guardian" ${sg.minor ? "" : "hidden"}>${sg.guardian ? "✅" : "✍️"} 법정대리인 서명</button><button data-sign="counselor">${sg.counselor ? "✅" : "✍️"} 상담자 서명</button></div></div>
+    <div class="card"><h2>6. 계약서 받기</h2><div class="row wrap"><button class="primary" id="ctDoc">📄 계약서 만들기 · 내려받기 · 공유</button><button id="ctBlank">🖨️ 빈 서명란으로 출력</button></div>
+      <p class="muted" style="margin-top:6px">PDF · 워드 · 사진 · 인쇄로 받을 수 있어요. 일반적인 조항을 담은 견본이에요. 기관 사정에 맞게 고치고, 필요하면 법률 전문가의 확인을 받으세요.</p></div>`, { back: `#fam/${fid}/info` });
+  const read = () => { document.querySelectorAll("[data-ct]").forEach(e => { const k = e.dataset.ct; c[k] = e.type === "checkbox" ? e.checked : e.type === "number" ? (e.value === "" ? 0 : +e.value) : e.value.trim(); }); };
+  const sum = () => { read(); const m = ctMath(c); $("#ctPre").hidden = c.plan !== "lump";
+    $("#ctSum").innerHTML = `<div>계약 금액</div><b>${m.disc ? `회기당 ${won(m.per)} · ` : ""}${c.plan === "lump" ? `선납 ${won(m.due)}${m.pre ? ` (${m.pre}% 할인)` : ""}` : `총 ${won(m.per * c.count)} (${c.count}회기)`}</b>`; };
+  document.querySelectorAll("[data-ct]").forEach(e => e.oninput = e.onchange = sum); sum();
+  const keepSigner = () => { document.querySelectorAll("[data-agree]").forEach(x => { sg.agree[+x.dataset.agree] = x.checked; }); sg.clientName = $("#sgClient").value.trim(); sg.minor = $("#sgMinor").checked; const g = $("#sgGuard"); if (g) { sg.guardianName = g.value.trim(); sg.relation = $("#sgRel").value.trim(); } };
+  ["#sgClient", "#sgGuard", "#sgRel"].forEach(s => { const e = $(s); if (e) e.oninput = keepSigner; });
+  $("#sgMinor").onchange = () => { keepSigner(); $("#sgG").hidden = !sg.minor; document.querySelector('[data-sign="guardian"]').hidden = !sg.minor; };
+  const saveTerms = (extra = {}) => { read(); if (!(+c.fee >= 0)) { toast("상담료를 확인해 주세요"); return null; }
+    const out = {}; Object.keys(CT_DEFAULT).forEach(k => out[k] = c[k]); Object.assign(out, extra, { updatedAt: new Date().toISOString() }); if (fam.contract && fam.contract.signedAt && !extra.signedAt) out.signedAt = fam.contract.signedAt;
+    return act(() => store.set("families/" + fid, { contract: out }), extra.signedAt ? null : "계약 조건을 저장했어요"); };
+  $("#ctSave").onclick = () => saveTerms();
+  document.querySelectorAll("[data-sign]").forEach(b => b.onclick = () => { keepSigner(); signPad(b.dataset.sign === "client" ? `내담자 서명${sg.clientName ? " · " + sg.clientName : ""}` : b.dataset.sign === "guardian" ? "법정대리인 서명" : `상담자 서명${c.counselor ? " · " + c.counselor : ""}`, img => { sg[b.dataset.sign] = img; renderContract(fid); }); });
+  $("#ctDoc").onclick = async () => { keepSigner(); read(); if (!+c.fee) { toast("회기당 상담료를 먼저 넣어 주세요"); return; }
+    const signed = !!(sg.client && sg.counselor && (!sg.minor || sg.guardian)), today = todayIso();
+    await saveTerms(signed ? { signedAt: today } : {});
+    exportDoc(contractDoc(fam, c, sg, false), `${String(fam.alias || "가족").replace(/\s/g, "")}_상담료계약서_${today.replace(/-/g, "")}`); };
+  $("#ctBlank").onclick = () => { read(); exportDoc(contractDoc(fam, c, sg, true), `${String(fam.alias || "가족").replace(/\s/g, "")}_상담료계약서_서명용`); };
+}
+// 손가락 서명 판
+function signPad(title, done) {
+  const bg = document.createElement("div");
+  bg.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:12px";
+  bg.innerHTML = `<div style="background:#fff;border-radius:18px;padding:14px;width:min(560px,100%)"><b style="font-size:16px">${esc(title)}</b><p class="muted" style="margin:4px 0 8px">아래 칸에 손가락으로 서명해 주세요.</p>
+    <canvas width="1000" height="380" style="width:100%;height:auto;border:2px dashed #C9C2B4;border-radius:12px;touch-action:none;background:#FFFDF8"></canvas>
+    <div class="row wrap" style="margin-top:10px"><button id="spClr">지우기</button><button id="spNo">취소</button><button class="primary" id="spOk">서명 넣기</button></div></div>`;
+  document.body.appendChild(bg);
+  const cv = bg.querySelector("canvas"), g = cv.getContext("2d"); let drawing = false, any = false;
+  g.lineWidth = 6; g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = "#1c1b19";
+  const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  cv.onpointerdown = e => { drawing = true; any = true; cv.setPointerCapture(e.pointerId); const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + .1, y + .1); g.stroke(); };
+  cv.onpointermove = e => { if (!drawing) return; const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); };
+  cv.onpointerup = cv.onpointercancel = () => { drawing = false; };
+  bg.querySelector("#spClr").onclick = () => { g.clearRect(0, 0, cv.width, cv.height); any = false; };
+  bg.querySelector("#spNo").onclick = () => bg.remove();
+  bg.querySelector("#spOk").onclick = () => { if (!any) { toast("서명을 해 주세요"); return; } const img = cv.toDataURL("image/png"); bg.remove(); done(img); };
+}
+function contractDoc(fam, c, sg, blank) {
+  const m = ctMath(c), prog = programOf(fam.program), mems = fam.members || [];
+  const today = fmt(todayIso()), end = addDays(fam.startDate, 7 * (Math.max(1, +c.count) - 1));
+  const sig = (img, nm) => `<div style="height:58px;display:flex;align-items:center;gap:10px"><span style="min-width:110px">${blank || !nm ? "" : esc(nm)}</span>${!blank && img ? `<img src="${img}" style="height:54px">` : '<span class="muted">(서명)</span>'}</div>`;
+  const ag = i => blank || !sg.agree ? "☐ 동의함 &nbsp; ☐ 동의하지 않음" : sg.agree[i] ? "☑ 동의함 &nbsp; ☐ 동의하지 않음" : "☐ 동의함 &nbsp; ☐ 동의하지 않음";
+  const payTxt = c.plan === "lump" ? `총 ${won(m.due)}을 첫 회기 전까지 한 번에 냅니다${m.pre ? ` (선납 할인 ${m.pre}% 적용)` : ""}.` : c.plan === "month" ? `매월 그 달에 예정된 회기 수 × ${won(m.per)}을 ${esc(c.payDay || "매월 정한 날")}에 냅니다.` : `매 회기 ${won(m.per)}을 ${esc(c.payDay || "회기 당일")}에 냅니다.`;
+  const body = `<p>${esc(c.org)}(이하 "기관")와 아래 내담자(이하 "내담자")는 가족상담 서비스 이용에 관하여 다음과 같이 계약을 맺습니다.</p>
+  <table class="info"><tr><td>기관</td><td>${esc(c.org)}${c.rep ? ` (대표 ${esc(c.rep)})` : ""}</td><td>담당 상담자</td><td>${esc(c.counselor || "")}</td></tr>
+    <tr><td>연락처</td><td>${esc(c.orgTel || "")}</td><td>사업자번호</td><td>${esc(c.bizNo || "")}</td></tr>
+    ${c.orgAddr ? `<tr><td>주소</td><td colspan="3">${esc(c.orgAddr)}</td></tr>` : ""}
+    <tr><td>내담자(대표)</td><td>${blank ? "" : esc(sg.clientName || "")}</td><td>가족 관리 번호</td><td>${esc(fam.code || fam.alias || "")}</td></tr></table>
+  <h2>제1조 (목적)</h2><p>이 계약은 기관이 내담자와 그 가족에게 제공하는 가족상담 서비스의 내용, 상담료, 일정 변경 · 환불, 비밀보장 등 서로의 권리와 의무를 정하는 것을 목적으로 합니다.</p>
+  <h2>제2조 (상담 내용)</h2><table class="info"><tr><td>프로그램</td><td colspan="3">${esc(prog.name)} (인지행동치료 기반 가족치료)</td></tr>
+    <tr><td>기간</td><td>${esc(fmt(fam.startDate))} ~ ${esc(fmt(end))} (예정)</td><td>회기</td><td>총 ${+c.count}회기 · 회기당 ${+c.minutes}분</td></tr>
+    <tr><td>일정</td><td>${esc(meet(fam))}</td><td>방식 · 장소</td><td>${esc(c.mode)}${c.place ? ` · ${esc(c.place)}` : ""}</td></tr>
+    <tr><td>참여 구성원</td><td colspan="3">${mems.length}명${mems.length ? ` (${mems.map(x => esc(x.role || "구성원")).join(", ")})` : ""}</td></tr></table>
+  <h2>제3조 (참여와 수료)</h2><ol><li>내담자와 가족은 정해진 일정에 참석하고, 부득이한 경우 제5조에 따라 미리 알립니다.</li><li>회기 사이에 주어지는 과제를 성실히 수행하며, 과제는 마음엠디(맘디) 앱으로 제출할 수 있습니다.</li><li>상담 효과를 확인하기 위해 시작 · 중간 · 종결 시점에 심리검사(PHQ-9, GAD-7, 가족기능 평가 등)를 실시합니다. 검사는 진단이 아니며 상담 계획에 참고합니다.</li><li>상담자는 회기마다 상담 기록을 작성하며, 내담자가 요청하면 상담 경과를 설명합니다.</li><li>수료 조건: 16주 이상 진행하고, 구성원별로 매월 과제를 1회 이상 제출하면 수료증을 드립니다.</li></ol>
+  <h2>제4조 (상담료와 내는 방법)</h2><table class="info"><tr><td>회기당 상담료</td><td>${won(c.fee)}${m.disc ? ` → 감면 ${m.disc}% 적용 ${won(m.per)}${c.discountWhy ? ` (${esc(c.discountWhy)})` : ""}` : ""}</td><td>총 금액</td><td>${won(m.per * c.count)} (${+c.count}회기)</td></tr>
+    <tr><td>내는 방법</td><td colspan="3">${esc(PLAN_NAME[c.plan] || "")} — ${payTxt}</td></tr>
+    <tr><td>입금 계좌</td><td colspan="3">${c.bank || c.account ? `${esc(c.bank)} ${esc(c.account)}${c.holder ? ` (예금주 ${esc(c.holder)})` : ""}` : "기관에 문의"}</td></tr></table>
+  <ol><li>심리검사 · 앱 사용에 따른 별도 비용은 없습니다.</li><li>${c.receipt ? "기관은 요청 시 현금영수증 또는 영수증을 발급합니다." : "영수증은 요청 시 발급합니다."}</li><li>상담료가 바뀌는 경우 기관은 최소 1개월 전에 알리며, 이미 낸 상담료에는 적용하지 않습니다.</li></ol>
+  <h2>제5조 (일정 변경 · 취소 · 불참)</h2><ol><li>회기 시작 ${+c.cancelHrs}시간 전까지 연락하면 비용 없이 일정을 바꾸거나 취소할 수 있습니다.</li><li>${+c.cancelHrs}시간 이내에 취소하면 그 회기 상담료의 ${+c.lateFee}%, 연락 없이 불참하면 ${+c.noShowFee}%를 청구할 수 있습니다. 다만 질병 · 사고 · 재난 등 부득이한 사유가 확인되면 청구하지 않습니다.</li><li>기관 또는 상담자 사정으로 회기를 진행하지 못하면 비용 없이 다른 날로 다시 잡거나, 이미 낸 상담료를 돌려드립니다.</li></ol>
+  <h2>제6조 (중도 종결과 환불)</h2><ol><li>내담자는 언제든지 상담 종결을 요청할 수 있습니다.</li><li>미리 낸 상담료는 진행한 회기(제5조에 따라 청구한 회기 포함)의 금액을 뺀 나머지를 돌려드리며, 내담자 사정으로 중도 종결하는 경우 남은 금액의 ${+c.refundDeduct}%를 공제할 수 있습니다.</li><li>기관 사정으로 종결하거나, 상담자가 다른 기관 연계가 더 적절하다고 판단해 종결하는 경우 남은 금액을 공제 없이 돌려드립니다.</li><li>환불은 요청일로부터 7일 이내에 내담자가 정한 계좌로 보냅니다.</li></ol>
+  <h2>제7조 (비밀보장과 예외)</h2><ol><li>상담자는 상담에서 알게 된 내용을 내담자의 동의 없이 다른 사람에게 알리지 않습니다. 가족상담에서 한 구성원이 따로 이야기한 내용을 다른 구성원에게 전할 때도 본인의 뜻을 먼저 확인합니다.</li><li>다만 다음의 경우에는 법과 윤리에 따라 필요한 범위에서 비밀보장이 제한될 수 있습니다.<br>· 내담자나 다른 사람의 생명 · 안전에 심각한 위험이 있는 경우(자해 · 자살 · 타해 위험)<br>· 아동 · 노인 · 장애인 학대나 가정폭력이 의심되어 신고 의무가 있는 경우<br>· 법원의 명령 등 법률에 따라 제출이 요구되는 경우</li><li>상담의 질을 높이기 위해 신원을 알 수 없게 한 상태로 전문가 슈퍼비전을 받을 수 있습니다.</li></ol>
+  <h2>제8조 (상담 기록과 개인정보)</h2><ol><li>상담 기록은 기관이 안전하게 보관하며, 상담 종결 후 ${+c.keepYears}년이 지나면 파기합니다.</li><li>맘디 앱에는 실명 대신 별칭을 사용하며, 각 구성원은 자신의 과제와 평가만 볼 수 있습니다.</li><li>${c.record ? "상담 녹음 · 녹화는 아래 선택 동의를 받은 경우에만 하며, 슈퍼비전 · 교육 목적에만 쓰고 목적을 마치면 지웁니다." : "기관은 내담자의 동의 없이 상담을 녹음 · 녹화하지 않습니다."}</li></ol>
+  <h2>제9조 (위기 시 연락)</h2><p>상담 시간 외에 위기가 생기면 정신건강위기상담전화 <b>109</b>(24시간), 응급 상황은 <b>119</b> · <b>112</b>로 먼저 연락하고, 이후 기관에 알려 주세요.</p>
+  <h2>제10조 (기타)</h2><ol><li>이 계약에 정하지 않은 사항은 서로 협의하여 정하고, 관련 법령과 상담 윤리강령을 따릅니다.</li>${c.extra ? `<li class="pre">${esc(c.extra)}</li>` : ""}</ol>
+  <h2>개인정보 수집 · 이용 동의</h2><table><tr><th>항목</th><th>목적</th><th>보유 기간</th></tr><tr><td>이름, 연락처, 가족 구성, 상담 내용, 심리검사 결과(건강 관련 민감정보 포함)</td><td>가족상담 제공, 일정 안내, 상담료 정산, 위기 대응</td><td>상담 종결 후 ${+c.keepYears}년</td></tr></table>
+  <p style="font-size:9.5pt">동의를 거부할 수 있으나, 필수 항목에 동의하지 않으면 상담을 제공하기 어렵습니다.</p>
+  <table><tr><td>개인정보 수집 · 이용 (필수)</td><td class="c">${ag(0)}</td></tr><tr><td>민감정보(정신건강 · 심리검사) 처리 (필수)</td><td class="c">${ag(1)}</td></tr>${c.record ? `<tr><td>상담 녹음 · 녹화 (선택)</td><td class="c">${ag(2)}</td></tr>` : ""}</table>
+  <p style="margin-top:14px">위 내용을 충분히 설명 듣고 이해하였으며, 이 계약에 동의합니다. 계약서는 2부를 만들어 서로 1부씩 보관합니다.</p>
+  <p style="text-align:center;font-size:12pt;margin:12px 0">${blank ? "20&nbsp;&nbsp;&nbsp;&nbsp;년&nbsp;&nbsp;&nbsp;&nbsp;월&nbsp;&nbsp;&nbsp;&nbsp;일" : today}</p>
+  <table><tr><th style="width:24%">내담자(대표)</th><td>${sig(sg.client, sg.clientName)}</td></tr>
+    ${sg.minor || blank ? `<tr><th>법정대리인${!blank && sg.relation ? ` (${esc(sg.relation)})` : " (미성년자인 경우)"}</th><td>${sig(sg.guardian, sg.guardianName)}</td></tr>` : ""}
+    <tr><th>기관 · 상담자</th><td>${sig(sg.counselor, `${c.org} · ${c.counselor || ""}`)}</td></tr></table>`;
+  return docShell("가족상담 서비스 이용 계약서", body, { note: "상담료 계약서 · 기관 1부, 내담자 1부 보관" });
 }
 
 // ---------- 파일에서 불러오기 (공용 도구 lib/maumm-reader.js: 엑셀 · 워드 · PDF · 한글 HWPX · 사진 · CSV) ----------
