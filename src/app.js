@@ -375,7 +375,7 @@ function renderFamily(fid, tab) {
   if (tab === "") {
     body = trashCard(fid, fam, d) + `<div class="card">${phaseStrip(w, fam.phases)}</div>` + IMPORT_CARD("impSess", "📥 회기 기록 불러오기", "예전 회기 기록표(엑셀 · 워드 · PDF · 한글 · 사진)를 올리면 회기 · 날짜를 보고 상태 · 주제 · SOAP 기록을 채워요.") + pastEditor(fam, d) + phasesFor(fam).map(p => `<div class="card"><div class="row">${phaseIcon(p.n, 38)}<h3 style="color:${p.color};margin:0">${esc(p.name)}</h3></div>${d.sessions.filter(s => s.week >= p.weeks[0] && s.week <= p.weeks[1]).map(s => `<a class="item ${s.week === w ? "now" : ""}" href="#fam/${fid}/s/${s.week}"><span class="wk">${s.week}</span><div><b>${esc(s.topic)}</b><div class="muted">${fmtShort(s.date)} (${wd(s.date)})${d.notes[String(s.week)] ? " · 기록 있음" : ""}</div></div><span class="st ${s.status}">${({ planned: "예정", done: "완료", absent: "불참", moved: "변경" })[s.status] || ""}</span></a>`).join("")}</div>`).join("");
   } else if (tab === "dash") {
-    body = (window.MAI ? `<div class="card"><h2>🤖 AI 사례 요약</h2><p class="muted">회기 · 상담 기록 · 과제 · 검사 결과를 모아 지금까지의 변화와 다음 단계를 정리해요. 이름 · 연락처는 가리고 별칭만 보내요.</p><div class="row wrap"><button class="primary" id="aiCase">사례 요약 만들기</button><button id="aiKey">${MAI.has() ? "AI 연결 관리" : "AI 연결하기 (무료 키)"}</button></div></div>` : "") + familyDash(fam, d);
+    body = (window.MAI ? `<div class="card"><h2>🤖 AI 사례 요약</h2><p class="muted">회기 · 상담 기록 · 과제 · 검사 결과를 모아 지금까지의 변화와 다음 단계를 정리해요. 이름 · 연락처는 가리고 별칭만 보내요.</p><div class="row wrap"><button class="primary" id="aiCase">사례 요약 만들기</button><button id="aiQual">🔎 질적분석 보고서 (전 회기)</button><button id="aiKey">${MAI.has() ? "AI 연결 관리" : "AI 연결하기 (무료 키)"}</button></div></div>` : "") + familyDash(fam, d);
   } else if (tab === "hw") {
     const hw = d.homework.slice().sort((a, b) => b.week - a.week || String(b.assignedAt).localeCompare(String(a.assignedAt)));
     body = `<div class="card"><h2>과제 ${hw.length}건</h2>${hw.length ? hw.map(h => `<a class="item" href="#fam/${fid}/h/${h.id}"><span class="wk">${h.week}</span><div><b>${esc(h.title)}</b><div class="muted">${esc(memberName(fam, h.forMember))} · ${HW_TYPES[h.type] ? HW_TYPES[h.type].name : ""}</div></div><span class="st ${h.feedback ? "done" : h.submission ? "moved" : "planned"}">${h.feedback ? "피드백 완료" : h.submission ? "제출됨" : "미제출"}</span></a>`).join("") : emptyArt("회기 화면에서 과제를 낼 수 있어요.")}</div>`;
@@ -398,6 +398,11 @@ function renderFamily(fid, tab) {
       if (!lines.length && !ts.length) return { empty: "아직 회기 · 기록이 없어요." };
       return { names: [], prompt: `CBT 가족치료 사례입니다 (가족 별칭: ${fam.alias || ""}, 구성원: ${(fam.members || []).map(m => `${m.alias}(${m.role || ""})`).join(", ")}).\n다음을 정리하세요: 1) 지금까지 경과 요약 2) 구성원별 변화와 강점 3) 반복되는 패턴 · 걸림돌 4) 위험 신호 5) 다음 3회기 계획 제안.\n\n[회기]\n${lines.join("\n")}\n\n[과제]\n${hw.slice(-40).join("\n")}\n\n[검사]\n${ts.slice(-30).join("\n")}` };
     } }); }
+  if (tab === "dash" && window.MAI) { const q = $("#aiQual"); if (q) q.onclick = () => MAI.panel({ title: `${fam.alias || "가족"} 상담 질적분석 보고서`, color: "#2F6B5E", intro: "회기별 녹취록 · 질적분석 · SOAP 기록을 모아 전체 과정을 주제 분석해요. 📥 저장 · 공유로 PDF · 워드로 받아요.",
+    build: () => { const ss = d.sessions.slice().sort((a, b) => a.week - b.week); let left = 90000;
+      const parts = ss.map(x => { const n = (d.notes || {})[x.week] || {}; const body = n.qual ? `[질적분석]\n${n.qual}` : n.tx ? `[녹취록 일부]\n${n.tx}` : (n.s || n.a || n.p) ? `S:${n.s || ""} O:${n.o || ""} A:${n.a || ""} P:${n.p || ""}` : ""; if (!body) return ""; const cut = body.slice(0, Math.max(0, Math.min(6000, left))); left -= cut.length; return cut ? `### ${x.week}주차 (${x.date || ""}) ${x.topic || ""}\n${cut}` : ""; }).filter(Boolean);
+      if (!parts.length) return { empty: "녹취록 · 질적분석 · 상담 기록이 있는 회기가 아직 없어요." };
+      return { extra: { maxTokens: 8192 }, prompt: `CBT 가족치료 전 과정 질적분석 보고서를 써 주세요. 가족 별칭: ${fam.alias || ""} · 구성원: ${(fam.members || []).map(m => `${m.alias}(${m.role || ""})`).join(", ")} · 분석 회기 ${parts.length}개.\n\n## 형식\n1. **요약** (5줄)\n2. **핵심 주제** — 표(주제 | 처음 나타난 회기 | 변화 흐름 | 근거)\n3. **단계별 변화** — 초기 · 중기 · 최근 비교 (정서 · 의사소통 · 관계 패턴)\n4. **구성원별 변화와 강점**\n5. **효과적이었던 개입 · 반복되는 걸림돌**\n6. **위험 신호 경과** (있으면 ⚠️)\n7. **앞으로의 상담 방향** — 다음 4주 목표 3개\n진단하지 말고, 근거가 약한 해석은 '가설'로 표시하세요.\n\n## 회기 자료\n${parts.join("\n\n")}` }; } }); }
   if (tab === "dash") document.querySelectorAll("[data-doc]").forEach(b => b.onclick = () => makeFamilyDoc(b.dataset.doc, fam, d));
 }
 
@@ -612,6 +617,12 @@ function renderSession(fid, w) {
       ${window.MAI ? '<button class="small" id="aiSoap" style="margin:4px 0 8px">🤖 AI로 SOAP 다듬기 · 다음 회기 제안</button>' : ""}
       <label class="chk"><input type="checkbox" id="risk"${n.risk ? " checked" : ""}> 안전 관련 확인이 필요한 내용이 있었어요</label>
       <button class="primary" id="saveN">기록 저장</button></div>
+    <div class="card"><h2>🎙 녹취 · 질적분석 <span class="muted">(상담자만)</span></h2>
+      <p class="muted">상담을 녹음하거나 음성 파일을 올리면 화자별로 받아쓰고, 주제 분석(코딩 → 범주 → 주제) 보고서를 만들어요. 녹음 파일은 서버에 저장하지 않아요.</p>
+      ${window.MAI ? '<div class="row wrap"><button class="small" id="recA">🎙 녹음 · 음성 파일 받아쓰기</button><button class="small" id="qualA">🔎 AI 질적분석</button></div>' : ""}
+      <label>녹취록 · 면담 메모<textarea id="nTx" rows="6" placeholder="받아쓴 글이 여기에 들어가요. 직접 적거나 붙여 넣어도 돼요.">${esc(n.tx || "")}</textarea></label>
+      ${n.qual ? `<div class="lbl">저장된 질적분석 <span class="muted">${esc(fmt((n.qualAt || "").slice(0, 10)))}</span></div><div class="note" style="max-height:220px;overflow:auto;white-space:pre-wrap;font-size:13px">${esc(n.qual)}</div><div class="row wrap"><button class="small" id="qualDl">📥 질적분석 내려받기 · 공유</button></div>` : ""}
+      <button class="primary" id="saveTx">녹취록 저장</button></div>
     <div class="card"><h2>이번 주 과제 내기</h2>
       <label>과제 제목<input id="hwT" value="${esc(s.hwTitle)}"></label>
       <label>유형<select id="hwY">${Object.entries(HW_TYPES).map(([k, v]) => `<option value="${k}"${s.hwType === k ? " selected" : ""}>${v.name}</option>`).join("")}</select></label>
@@ -645,6 +656,19 @@ function renderSession(fid, w) {
     build: () => { const t = ["S", "O", "A", "P"].map(k => `${k}: ${$("#n" + k).value}`).join("\n"); if (!t.replace(/[SOAP]:\s*/g, "").trim()) return { empty: "S · O · A · P 중 한 칸이라도 메모를 먼저 적어 주세요." };
       return { prompt: `CBT 가족치료 ${w}주차 회기 기록입니다. 회기 주제: ${s.topic || ""} / 목표: ${s.goal || ""} / 과제: ${s.hwTitle || ""}\n\n${t}\n\n1) 위 메모를 전문적인 SOAP 기록으로 다듬어 'S:', 'O:', 'A:', 'P:' 네 줄 머리말로 출력 (없는 내용은 지어내지 말고 '-')\n2) 그 아래 '---' 줄 다음에 다음 회기 제안 3가지와 확인할 위험 신호`, names: [] }; },
     onUse: text => { const main = text.split(/\n-{3,}\n/)[0]; ["S", "O", "A", "P"].forEach(k => { const m = main.match(new RegExp("(?:^|\\n)\\**" + k + "\\**\\s*[:：·]\\**\\s*([\\s\\S]*?)(?=\\n\\**[SOAP]\\**\\s*[:：·]|$)")); if (m && m[1].trim() && m[1].trim() !== "-") $("#n" + k).value = m[1].trim(); }); toast("기록 칸에 넣었어요 — 확인 후 [기록 저장]을 눌러 주세요"); } });
+  // 🎙 녹취 · 질적분석
+  const aliases = (fam.members || []).map(m => m.alias).filter(Boolean);
+  const qualRun = (txt) => MAI.panel({ title: `${w}주차 상담 질적분석`, color: "#2F6B5E", intro: "녹취록 · 기록을 주제 분석해요. 결과는 📥 저장 · 공유로 PDF · 워드로 받을 수 있어요.", useLabel: "이 회기 기록에 저장",
+    build: () => { const t = (txt || $("#nTx").value || "").trim(), soap = ["S", "O", "A", "P"].map(k => `${k}: ${$("#n" + k).value}`).join("\n");
+      if (!t && !soap.replace(/[SOAP]:\s*/g, "").trim()) return { empty: "녹취록이나 S · O · A · P 메모를 먼저 넣어 주세요." };
+      return { extra: { maxTokens: 8192 }, prompt: MAI.qualPrompt(`[회기 정보] CBT 가족치료 ${w}주차 · 주제: ${s.topic || ""} · 목표: ${s.goal || ""} · 구성원(별칭): ${aliases.join(", ")}\n[상담자 SOAP 메모]\n${soap}\n[녹취록]\n${t.slice(0, 60000) || "(없음)"}`, "CBT 가족치료 회기") }; },
+    onUse: text => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, tx: $("#nTx").value, qual: text, qualAt: new Date().toISOString() }), "질적분석을 이 회기 기록에 저장했어요") });
+  const recA = $("#recA"); if (recA) recA.onclick = () => MAI.audio({ title: `${w}주차 상담 녹음 받아쓰기`, color: "#2F6B5E", kind: "가족상담", speakers: "상담자, " + (aliases.length ? aliases.join(", ") : "내담자1, 내담자2"), useLabel: "녹취록 칸에 넣기",
+    onText: t => { const x = $("#nTx"); x.value = (x.value.trim() ? x.value.trim() + "\n\n" : "") + t; toast("녹취록 칸에 넣었어요 — ‘녹취록 저장’을 눌러 주세요"); },
+    onAnalyze: t => { const x = $("#nTx"); x.value = (x.value.trim() ? x.value.trim() + "\n\n" : "") + t; qualRun(x.value); } });
+  const qualA = $("#qualA"); if (qualA) qualA.onclick = () => qualRun();
+  const qualDl = $("#qualDl"); if (qualDl) qualDl.onclick = () => MAI.exportText(`${fam.alias} ${w}주차 상담 질적분석`, n.qual, "#2F6B5E");
+  $("#saveTx").onclick = () => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, tx: $("#nTx").value, updatedAt: new Date().toISOString() }), "녹취록을 저장했어요");
   $("#saveN").onclick = () => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, s: $("#nS").value, o: $("#nO").value, a: $("#nA").value, p: $("#nP").value, risk: $("#risk").checked, updatedAt: new Date().toISOString() }), "상담 기록을 저장했어요");
   $("#giveHw").onclick = async () => {
     const to = Array.from(document.querySelectorAll("[data-to]")).filter(x => x.checked).map(x => x.dataset.to);
@@ -1022,7 +1046,15 @@ function progressReportDoc(fam, d) {
     <h2>진행 현황</h2>${progressTables(fam, d)}
     <h2>평가 결과</h2>${evalTable("PHQ9", "PHQ-9 (우울, 0~27)", PHQ9_BANDS)}${evalTable("GAD7", "GAD-7 (불안, 0~21)", GAD7_BANDS)}${evalTable("FAM", "가족기능 자체 평가 (10~50, 높을수록 좋음)")}
     <h2>회기 기록 (SOAP)</h2>${notes ? `<table><tr><th class="c" style="width:10%">주차</th><th style="width:26%">주제 · 출석</th><th>기록</th></tr>${notes}</table>` : '<p class="muted">작성된 회기 기록이 없어요.</p>'}
+    ${qualSection(d)}
     <h2>과제</h2>${hw ? `<table><tr><th class="c">주차</th><th>구성원</th><th>과제</th><th class="c">제출</th><th class="c">피드백</th></tr>${hw}</table>` : '<p class="muted">낸 과제가 없어요.</p>'}`, { confidential: true });
+}
+// 상담 경과 보고서에 회기별 AI 질적분석 넣기
+function qualSection(d) {
+  const ss = d.sessions.filter(s => d.notes[String(s.week)] && d.notes[String(s.week)].qual).sort((a, b) => a.week - b.week);
+  if (!ss.length) return "";
+  const h = t => window.MAI && MAI.toHtml ? MAI.toHtml(t) : `<div class="pre">${esc(t)}</div>`;
+  return `<h2>회기별 질적분석 (AI 초안 · 상담자 검토)</h2>${ss.map(s => `<h3>${s.week}주차 · ${esc(fmtShort(s.date))} · ${esc(s.topic || "")}</h3><div style="font-size:9.5pt">${h(d.notes[String(s.week)].qual)}</div>`).join("")}`;
 }
 function certDoc(fam, d, name) {
   const c = completion(fam, d), who = name || fam.alias;
