@@ -616,7 +616,7 @@ function renderSession(fid, w) {
       ${window.MScan ? '<button class="small" id="scanN" style="margin:4px 0 8px">📷 활동지 · 생각기록지 스캔 → S에 넣기</button>' : ""}
       ${window.MAI ? '<button class="small" id="aiSoap" style="margin:4px 0 8px">🤖 AI로 SOAP 다듬기 · 다음 회기 제안</button>' : ""}
       <label class="chk"><input type="checkbox" id="risk"${n.risk ? " checked" : ""}> 안전 관련 확인이 필요한 내용이 있었어요</label>
-      <button class="primary" id="saveN">기록 저장</button></div>
+      <div class="row wrap" style="align-items:center;gap:8px"><button class="primary" id="saveN">기록 저장</button><span class="muted" id="asSt" style="font-size:13px">✍️ 적으면 2초 뒤 자동 저장돼요</span></div></div>
     <div class="card"><h2>🎙 녹취 · 질적분석 <span class="muted">(상담자만)</span></h2>
       <p class="muted">상담을 녹음하거나 음성 파일을 올리면 화자별로 받아쓰고, 주제 분석(코딩 → 범주 → 주제) 보고서를 만들어요. 녹음 파일은 서버에 저장하지 않아요.</p>
       ${window.MAI ? '<div class="row wrap"><button class="small" id="recA">🎙 녹음 · 음성 파일 받아쓰기</button><button class="small" id="qualA">🔎 AI 질적분석</button></div>' : ""}
@@ -674,7 +674,21 @@ function renderSession(fid, w) {
   const qualA = $("#qualA"); if (qualA) qualA.onclick = () => qualRun();
   const qualDl = $("#qualDl"); if (qualDl) qualDl.onclick = () => MAI.exportText(`${fam.alias} ${w}주차 상담 질적분석`, n.qual, "#2F6B5E");
   $("#saveTx").onclick = () => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, tx: $("#nTx").value, updatedAt: new Date().toISOString() }), "녹취록을 저장했어요");
-  $("#saveN").onclick = () => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, s: $("#nS").value, o: $("#nO").value, a: $("#nA").value, p: $("#nP").value, risk: $("#risk").checked, updatedAt: new Date().toISOString() }), "상담 기록을 저장했어요");
+  $("#saveN").onclick = () => act(() => store.set(`families/${fid}/notes/${w}`, { week: w, s: $("#nS").value, o: $("#nO").value, a: $("#nA").value, p: $("#nP").value, risk: $("#risk").checked, updatedAt: new Date().toISOString() }).then(r => { try { localStorage.removeItem(`mmd-draft:${fid}:${w}`); } catch (e) { /* */ } return r; }), "상담 기록을 저장했어요");
+  // ✍️ 자동 저장: 입력을 멈추면 2초 뒤 이 회기 기록에 저장하고, 그 사이엔 휴대폰에 임시 보관해요 (앱이 꺼져도 되살림)
+  {
+    const AS = `mmd-draft:${fid}:${w}`, st = m => { const e = $("#asSt"); if (e) e.textContent = m; };
+    const F = { s: "#nS", o: "#nO", a: "#nA", p: "#nP", tx: "#nTx" };
+    const grab = () => { const o = {}; Object.entries(F).forEach(([k, id]) => { const e = $(id); if (e) o[k] = e.value; }); const r = $("#risk"); if (r) o.risk = r.checked; return o; };
+    try { const dr = JSON.parse(localStorage.getItem(AS) || "null");
+      if (dr && dr.at > (n.updatedAt || n.qualAt || "")) { let got = 0; Object.entries(F).forEach(([k, id]) => { const e = $(id); if (e && dr.v[k] != null && dr.v[k] !== (n[k] || "")) { e.value = dr.v[k]; got++; } }); if (got) st("↩️ 저장 안 된 메모를 되살렸어요 — 곧 자동 저장돼요"); }
+    } catch (e) { /* */ }
+    let tm = null;
+    const queue = () => { try { localStorage.setItem(AS, JSON.stringify({ at: new Date().toISOString(), v: grab() })); } catch (e) { /* */ } st("✏️ 적는 중… (휴대폰에 임시 보관)"); clearTimeout(tm);
+      tm = setTimeout(() => store.set(`families/${fid}/notes/${w}`, { week: w, ...grab(), updatedAt: new Date().toISOString() }).then(() => { try { localStorage.removeItem(AS); } catch (e) { /* */ } const d = new Date(); st(`✓ 자동 저장됨 ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`); }, () => st("⚠️ 자동 저장 실패 — 휴대폰에 임시 보관 중이에요. [기록 저장]을 눌러 주세요")), 2000); };
+    Object.values(F).forEach(id => { const e = $(id); if (e) e.addEventListener("input", queue); }); const r = $("#risk"); if (r) r.addEventListener("change", queue);
+    if (st && document.querySelector("#asSt") && /되살렸/.test($("#asSt").textContent)) queue();
+  }
   $("#giveHw").onclick = async () => {
     const to = Array.from(document.querySelectorAll("[data-to]")).filter(x => x.checked).map(x => x.dataset.to);
     const title = $("#hwT").value.trim();
